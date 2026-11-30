@@ -1,4 +1,4 @@
-# Leviathan Droid — Wave 4
+# Leviathan Droid — Wave 5
 
 Four-part external-MIDI synthesizer for stock Android and Zaquencer. This is an instrument-runtime prototype; see hardware acceptance before live use. No tracker, network or root.
 
@@ -10,7 +10,10 @@ See docs/WAVE3.md for the program editor, macro matrix, user frame WAV format an
 
 Wave 4: see docs/WAVE4.md for cross-part feedback, byte registers, deterministic generators and coupled performances. Coupling is off by default.
 
+Wave 5 adds the Neural spectrum graph source, a factory-trained synthetic spectral decoder, custom LDN1 model import and workstation training tools. See docs/WAVE5.md.
+
 Host smoke tests:
+- c++ -std=c++17 -O2 tests/neural_test.cpp -o /tmp/ld-neural && /tmp/ld-neural
 - c++ -std=c++17 -O2 tests/coupling_test.cpp -o /tmp/ld-coupling && /tmp/ld-coupling
 - c++ -std=c++17 -O2 tests/program_test.cpp -o /tmp/ld-program && /tmp/ld-program
 - c++ -std=c++17 -O2 tests/runtime_test.cpp -o /tmp/ld-runtime && /tmp/ld-runtime

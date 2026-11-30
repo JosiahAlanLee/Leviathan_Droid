@@ -2,6 +2,9 @@ package org.leviathan.droid;
 final class NativeAudio {
     static { System.loadLibrary("leviathan"); }
     static synchronized native boolean setUserFrames(short[] frames);
+    static synchronized native boolean setModel(float[] model);
+    static synchronized native int peakLoad();
+    static synchronized native int deadlineMisses();
     static synchronized native int start(int device);
     static synchronized native void stop();
     static synchronized native void flush();

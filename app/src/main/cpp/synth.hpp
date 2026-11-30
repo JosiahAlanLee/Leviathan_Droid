@@ -6,6 +6,7 @@
 #include "clock.hpp"
 #include "program.hpp"
 #include "coupling.hpp"
+#include "neural.hpp"
 
 namespace ld {
 constexpr float tau = 6.283185307179586f;
@@ -19,6 +20,7 @@ struct Part {
     Program program;
     std::array<float,4> target{32/127.f,45/127.f,64/127.f,64/127.f},value{.25f,.35f,64/127.f,64/127.f};
     float g=0,k=1;
+    NeuralState neural;
     void update(){target=program.target();}
 };
 struct Voice {
@@ -39,13 +41,14 @@ class Synth {
     MidiClock clock;
     WaveRom rom;
     Coupling coupling;
+    SpectralDecoder decoder;
     unsigned controlTick=0;
     float clockGain=1;
 public:
-    explicit Synth(float rate=48000,const UserFrames* user=nullptr):sr(rate),rom(user) {
+    explicit Synth(float rate=48000,const UserFrames* user=nullptr,const Weights* custom=nullptr):sr(rate),rom(user),decoder(custom) {
         for(int i=0;i<4;i++){parts[i].engine=i;parts[i].program.set(0,i);}
     }
-    void panic(){for(auto &v:voices)v=Voice{};coupling.reset();}
+    void panic(){for(auto &v:voices)v=Voice{};for(auto &p:parts)p.neural=NeuralState{};coupling.reset();}
     void resetClock(){clock.reset();coupling.reset();}
     uint8_t byteWord(int part)const{return coupling.word(part);}
     int bpmMilli()const{return int(clock.bpm()*1000+.5);}
@@ -104,11 +107,26 @@ public:
             for(auto &p:parts){p.a+=(p.alpha-p.a)*smooth;p.b+=(p.beta-p.b)*smooth;p.sync+=(p.syncDepth-p.sync)*smooth;for(int j=0;j<4;j++)p.value[j]+=(p.target[j]-p.value[j])*smooth;}
             auto mods=coupling.begin(parts,sr,smooth,float(clock.beatPhase()),clock.active());
             PartSignals sum{};
-            if((controlTick++&15)==0)for(int c=0;c<4;c++){
+            const unsigned tick=controlTick++;
+            if((tick&15)==0)for(int c=0;c<4;c++){
                 auto &p=parts[c];
                 float hz=std::min(sr*.40f,30.f*std::pow(600.f,unit(p.value[0]+.5f*mods[c][0])));
                 p.g=std::tan(pi*hz/sr);p.k=2.f-1.7f*unit(p.value[3]+.5f*mods[c][3]);
             }
+            if((tick&(neuralInterval-1))==0)for(int c=0;c<4;c++){
+                auto &p=parts[c];bool used=false;
+                if(p.program.v[9]==6&&p.program.v[36]>0)
+                    for(int i=c*8;i<c*8+8;i++)if(voices[i].active&&voices[i].engine==6){used=true;break;}
+                if(used){
+                    std::array<float,4> latent{};
+                    for(int j=0;j<4;j++)latent[j]=unit(p.value[j]+.5f*mods[c][j]);
+                    p.neural.target(decoder.decode(latent),p.program.v[36]/127.f);
+                }else if(p.neural.active){
+                    if(p.neural.mix>0.00001f)p.neural.target(Spectrum{},0);
+                    else p.neural=NeuralState{};
+                }
+            }
+            for(auto &p:parts)if(p.neural.active)p.neural.advance();
             for(auto &v:voices){
                 if(!v.active)continue;
                 auto &p=parts[v.part];
@@ -161,6 +179,7 @@ public:
                     case 3:source=std::sin(tau*phase+4*x*aux);break;
                     case 4:source=v.lattice.step(v.phase,inc,z,w,.35f+.65f*x);break;
                     case 5:source=v.lattice.oscillator(phase,inc,x,z,w);break;
+                    case 6:source=p.neural.sample(phase,inc);break;
                     default:source=sn(phase);break;
                     }
                     y=v.graph.process(source,aux,p.program.v[10],p.program.v[11],b,p.g,p.k,dcCoef);break;
