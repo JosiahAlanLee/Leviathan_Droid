@@ -23,6 +23,7 @@ jobs:
       - run: python3 -m py_compile tools/train_spectral.py tools/cycles_to_csv.py
       - run: javac -d /tmp/ld-performance app/src/main/java/org/leviathan/droid/Program.java app/src/main/java/org/leviathan/droid/MidiRouting.java app/src/main/java/org/leviathan/droid/PerformanceFile.java tests/PerformanceTest.java && java -cp /tmp/ld-performance org.leviathan.droid.PerformanceTest
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/clock_divisions_test.cpp -o /tmp/ld-clockdiv && /tmp/ld-clockdiv
+      - run: c++ -std=c++17 -O2 -Wall -Wextra tests/memory_test.cpp -o /tmp/ld-memory && /tmp/ld-memory
   apk:
     runs-on: ubuntu-latest
     steps:

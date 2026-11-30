@@ -1,4 +1,4 @@
-# Leviathan Droid — Wave 6
+# Leviathan Droid — Wave 7
 
 Four-part external-MIDI synthesizer for stock Android and Zaquencer. This is an instrument-runtime prototype; see hardware acceptance before live use. No tracker, network or root.
 
@@ -14,7 +14,10 @@ Wave 5 adds the Neural spectrum graph source, a factory-trained synthetic spectr
 
 Wave 6 adds four 16-slot performance banks, MIDI learn, input channel mapping, optional remote recall, patch exchange and per-part tremolo divisions. See docs/WAVE6.md.
 
+Wave 7: four volatile two-second internal audio memories, granular playback and short-window spectral imprint. See docs/WAVE7.md.
+
 Host smoke tests:
+- c++ -std=c++17 -O2 tests/memory_test.cpp -o /tmp/ld-memory && /tmp/ld-memory
 - c++ -std=c++17 -O2 tests/neural_test.cpp -o /tmp/ld-neural && /tmp/ld-neural
 - c++ -std=c++17 -O2 tests/coupling_test.cpp -o /tmp/ld-coupling && /tmp/ld-coupling
 - c++ -std=c++17 -O2 tests/program_test.cpp -o /tmp/ld-program && /tmp/ld-program

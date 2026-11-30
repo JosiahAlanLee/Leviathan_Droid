@@ -12,6 +12,7 @@ bool userLoaded=false;
 ld::Weights customWeights{};
 bool customLoaded=false;
 std::atomic<int> peakLoad{0},deadlineMisses{0};
+std::array<std::atomic<int>,4> memoryCounts{};
 constexpr unsigned cap=1024;
 std::array<ld::TimedEvent,cap> queue{};
 ld::Timeline<cap> pending;
@@ -52,6 +53,7 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
         auto e=pending.pop();synth->timedEvent(e.event,e.ns);
     }
     if(cursor<frames)synth->render(out+cursor*2,frames-cursor);
+    for(int c=0;c<4;c++)memoryCounts[c].store(int(synth->memoryCount(c)),std::memory_order_relaxed);
     tempo.store(synth->bpmMilli(),std::memory_order_relaxed);
     transport.store(synth->clockRunning()?1:0,std::memory_order_relaxed);
     if(frames>0){
@@ -64,7 +66,7 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
 void error(AAudioStream*,void*,aaudio_result_t e){fault.store(e);}
 void stop(){
     if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
-    synth.reset();pending.clear();head.store(0);tail.store(0);overflow.store(false);
+    synth.reset();for(auto &c:memoryCounts)c.store(0);pending.clear();head.store(0);tail.store(0);overflow.store(false);
     renderGeneration=generation.load();tempo.store(0);transport.store(0);
 }
 }
@@ -140,3 +142,5 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_setMo
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_peakLoad(JNIEnv*,jclass){return peakLoad.load();}
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_deadlineMisses(JNIEnv*,jclass){return deadlineMisses.load();}
+
+extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_memoryFrames(JNIEnv*,jclass,jint part){return part>=0&&part<4?memoryCounts[part].load():0;}

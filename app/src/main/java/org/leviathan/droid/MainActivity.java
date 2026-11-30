@@ -10,7 +10,7 @@ public final class MainActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private SynthService synth;
     private boolean bound=false;
-    private TextView status,midiStatus,performanceStatus;
+    private TextView status,midiStatus,performanceStatus,memoryStatus;
     private final TextView[] partLabels=new TextView[4];
     private final TextView[][] ccLabels=new TextView[4][4];
     private static final String[] CC_NAMES={"Alpha","Beta","Beat tremolo","Level"};
@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
         status=new TextView(this);root.addView(status);
         midiStatus=new TextView(this);root.addView(midiStatus);
         performanceStatus=new TextView(this);root.addView(performanceStatus);
+        memoryStatus=new TextView(this);root.addView(memoryStatus);
         if(saved!=null){pendingPatch=saved.getByteArray("pendingPatch");exportPatch=saved.getByteArray("exportPatch");displayedBank=saved.getInt("bank",0);}
         button(root,"Start instrument",()->startForegroundService(new Intent(this,SynthService.class).setAction(SynthService.START)));
         button(root,"Stop instrument",()->startService(new Intent(this,SynthService.class).setAction(SynthService.STOP)));
@@ -102,6 +103,7 @@ public final class MainActivity extends Activity {
             });root.addView(select);
             button(root,"Program / macro matrix",()->{if(synth!=null)programDialog(c);});
             button(root,"Coupling / registers",()->{if(synth!=null)couplingDialog(c);});
+            button(root,"Audio memory / resynthesis",()->{if(synth!=null)memoryDialog(c);});
             button(root,"MIDI channel / learn",()->{if(synth!=null)midiDialog(c);});
             slider(root,ch,0,"Alpha / CC16");slider(root,ch,1,"Beta / CC17");
             slider(root,ch,2,"Beat tremolo / CC18");slider(root,ch,3,"Level / CC7");
@@ -179,6 +181,26 @@ public final class MainActivity extends Activity {
         new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" program")
             .setView(scroll).setPositiveButton("Save",(d,w)->{if(synth!=null)synth.save();})
             .setNegativeButton("Close",null).show();
+    }
+    private void memoryDialog(int c){
+        if(synth==null)return;
+        int[] p=synth.part(c);
+        ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(24,16,24,16);scroll.addView(box);
+        TextView info=new TextView(this);
+        info.setText("Record captures internal part audio into this bank (2 seconds); Hold freezes it. Select Programmable graph + Granular memory or Spectral imprint to play a captured bank. Empty memory is silent. Audio restart erases captured samples.");
+        box.addView(info);
+        selectProgram(box,c,38,"Capture mode",Program.MEMORY_MODE,p[38]);
+        selectProgram(box,c,42,"Capture input",Program.MEMORY_BANK,p[42]);
+        selectProgram(box,c,39,"Playback bank",Program.MEMORY_BANK,p[39]);
+        programSlider(box,c,40,"Overdub retention (max 85%)",p[40]);
+        selectProgram(box,c,41,"Grain direction",Program.DIRECTION,p[41]);
+        button(box,"Clear this memory",()->{
+            if(synth!=null)new android.app.AlertDialog.Builder(this).setMessage("Erase captured audio in bank "+(c+1)+"?")
+                .setPositiveButton("Clear",(d,w)->{if(synth!=null)synth.clearMemory(c);})
+                .setNegativeButton("Cancel",null).show();
+        });
+        new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" memory")
+            .setView(scroll).setPositiveButton("Save",(d,w)->{if(synth!=null)synth.save();}).setNegativeButton("Close",null).show();
     }
     private void couplingDialog(int c){
         if(synth==null)return;
@@ -274,7 +296,7 @@ public final class MainActivity extends Activity {
     private void release(int c){if(audition[c]){audition[c]=false;if(synth!=null)synth.send(0x80|c,48+c*5,0);}}
     private void refresh(){
         if(synth==null){status.setText("Service connecting");return;}
-        status.setText(synth.status());midiStatus.setText(synth.midiStatus());performanceStatus.setText(synth.routingStatus());
+        status.setText(synth.status());midiStatus.setText(synth.midiStatus());performanceStatus.setText(synth.routingStatus());memoryStatus.setText(synth.memoryStatus());
         for(int c=0;c<4;c++){
             int[] p=synth.part(c);
             engines[c].setText(names[p[0]]);
