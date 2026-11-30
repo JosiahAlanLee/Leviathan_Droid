@@ -20,10 +20,13 @@ int64_t nowNs(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return int64_t(t.
 void clearAudio(unsigned g){pending.clear();synth->panic();synth->resetClock();renderGeneration=g;}
 aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t frames){
     const int64_t start=nowNs();
-    const unsigned g=generation.load(std::memory_order_acquire);
-    if(g!=renderGeneration)clearAudio(g);
+    // Snapshot the producer head before generation. A flush concurrent with
+    // this callback must not cause post-flush events in a newer generation
+    // to be consumed under an older generation snapshot.
     unsigned t=tail.load(std::memory_order_relaxed);
     const unsigned h=head.load(std::memory_order_acquire);
+    const unsigned g=generation.load(std::memory_order_acquire);
+    if(g!=renderGeneration)clearAudio(g);
     if(overflow.exchange(false,std::memory_order_acq_rel)){
         clearAudio(g);tail.store(h,std::memory_order_release);t=h;
     }
