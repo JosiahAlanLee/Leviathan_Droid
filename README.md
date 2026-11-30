@@ -26,3 +26,5 @@ Host smoke tests:
 - javac -d /tmp/ld-java app/src/main/java/org/leviathan/droid/MidiParser.java tests/MidiParserTest.java && java -cp /tmp/ld-java org.leviathan.droid.MidiParserTest
 
 See docs/ROADMAP.md for design decisions and device acceptance checks.
+
+Transport continuity fix: [docs/TRANSPORT.md](docs/TRANSPORT.md) documents local flush versus real MIDI transport reset and mid-song recall regression tests.

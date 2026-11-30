@@ -18,3 +18,6 @@ Spectral imprint: every 256 samples for active imprint parts, analyze 128 captur
 
 ## Persistence and tests
 Schema 5 count 43, LDP1 182 bytes, retains older schemas 1–4. App preferences keep capture modes/input/playback bank/retention/direction; older patches append Hold defaults. Capture clear is runtime command only. Android status reports stored frame counts, converted to seconds. Tests cover wrap/overwrite, freeze, invalid addresses, clear, reverse grains, coefficient bounds, empty silence, partition invariance, recursive capture finite output and panic, at 44.1/48/96 kHz. No device benchmark or listening evaluation yet. Actual DSP headroom, audio capture/export, external USB input, full spectral overlap-add and persistent sample slots remain unverified or deferred.
+
+
+**Transport continuity correction (PR after Wave 7):** Local panic/flush and stream reopen no longer reset external transport intent. Tempo and beat position are retained/reacquired from the received MIDI journal; actual Stop/System Reset still stop transport. See [TRANSPORT.md](TRANSPORT.md) for current behavior and limitations. This supersedes earlier statements about clock reset on local operations.

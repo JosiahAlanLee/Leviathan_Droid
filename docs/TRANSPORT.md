@@ -1,0 +1,18 @@
+# MIDI transport continuity
+
+## Root cause
+Native clearAudio() previously cleared the heap, panicked voices and called resetClock(), which set running=false. On reopen, a fresh Synth lost its clock. F8 estimates tempo even when stopped, so BPM could show 120 while tremolo remained unity. Coupling::reset also cleared its external-clock gate. Inferring Start from F8 is incorrect: stopped sequencers may still send clock.
+
+## Corrected contract
+- Local flush (panic, channel change, MIDI reconnect) clears voice events and voices, neural/imprint state and audio feedback history, but not MIDI clock, clock queue or register counters/gate. Normal timing remains timestamp ordered.
+- Dedicated fixed-capacity clock lane retains Start, Continue, Stop, SPP, Reset and F8 independently of note generations. Queue and heap are allocation-free in the callback. Both lanes are merged by timestamp and arrival sequence.
+- JNI producer tracks the last received transport state, next pulse position, last pulse timestamp and tempo estimate even with audio closed. AAudio recreation (recall/preset load/model or WAV import/route recovery) restores the journal before starting the callback. New DSP voices/register values/delay/memory are recreated as before; register divisions resume ticking from zero rather than reconstructing register history. Note replay and gapless recall are not implemented. Restart snapshot uses latest received transport events; already-received future-dated messages may be reflected early during restart or overload recovery.
+- Tempo ages by monotonic elapsed time on restore. Missing clock eventually unlocks and tremolo returns to unity, but transport intent is retained. On reconnect or resumed pulses, a previously running transport reacquires without Start/Continue. Pulses alone never start an explicitly stopped or previously unknown transport.
+- Real MIDI Stop silences voices, stops transport and resets dynamics as before. MIDI System Reset is forwarded to the dedicated lane and clears clock and voices. Stop and Reset are not local panic. Complete service teardown clears the journal; process death and physically unobserved Stop or missing pulses during cable removal cannot be recovered. No inferred absolute beat count during missing pulses; SPP/Start can re-anchor.
+- Note queue overflow clears notes, not clock. If the dedicated clock lane itself overflows, bounded snapshot recovery from the producer journal restores latest received transport and silences notes; exact timing/individual register edges can be lost in this exceptional case. No mutex or spin in callback.
+- Clock and settings are runtime state only. No patch schema changes.
+
+## Regression coverage
+Host tests exercise 120 BPM transport, local panic without lost clock or register count, voice silence, pulses while stream absent, restored phase and full tremolo range without a new Start, new stream register ticks, real Stop with continuing F8, SPP + Continue, stale tempo lock/reconnect, independent queued Stop/Continue, and explicit System Reset. This tests native components, not a physical USB device or Android service integration.
+
+Device acceptance: reproduce mid-song channel-16 remote recall at 120 BPM with CC18=127, then trigger a note. Verify running status remains true, BPM reacquires if needed, min/max tremolo gain approaches 0/1, and register modulation continues. Repeat local panic, preset load, channel change, MIDI reconnect and audio route restart. Send actual Stop while clock still transmitted and verify tremolo remains off until Start/Continue. Test rapid recall and Stop near the recall boundary. Measure recall gap separately.

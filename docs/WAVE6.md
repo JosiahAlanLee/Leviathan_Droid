@@ -28,3 +28,6 @@ Tremolo period per part: four beats, two beats, one beat (legacy default), half 
 6. Run neural and coupled patches under 32-voice load, record callback peak, xruns, missed budgets and thermal status on real Pixel/hub. Confirm screen-off operation and route recovery.
 
 Host tests cover format bounds, corruption, schema migration, all 64 distinct keys, input mapping/layering/learning conflicts, safety CC translation and clock division math. Android service/UI and physical MIDI/USB behavior require device testing. USB output remains stereo; actual multichannel interface negotiation and channel routing deferred pending physical interface capability and route tests.
+
+
+**Transport continuity correction (PR after Wave 7):** Local panic/flush and stream reopen no longer reset external transport intent. Tempo and beat position are retained/reacquired from the received MIDI journal; actual Stop/System Reset still stop transport. See [TRANSPORT.md](TRANSPORT.md) for current behavior and limitations. This supersedes earlier statements about clock reset on local operations.

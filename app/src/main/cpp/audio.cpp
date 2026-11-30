@@ -1,4 +1,4 @@
-#include "timeline.hpp"
+#include "transport.hpp"
 #include <aaudio/AAudio.h>
 #include <jni.h>
 #include <atomic>
@@ -14,43 +14,60 @@ bool customLoaded=false;
 std::atomic<int> peakLoad{0},deadlineMisses{0};
 std::array<std::atomic<int>,4> memoryCounts{};
 constexpr unsigned cap=1024;
-std::array<ld::TimedEvent,cap> queue{};
+ld::EventRing<cap> notes;
+ld::EventRing<256> clocks;
 ld::Timeline<cap> pending;
-std::atomic<unsigned> head{0},tail{0},generation{0};
+ld::Timeline<256> clockPending;
+ld::TransportJournal journal;
+std::atomic<unsigned> generation{0};
 std::atomic<int> fault{0},tempo{0},transport{0},dropped{0};
-std::atomic<bool> overflow{false};
+std::atomic<bool> overflow{false},clockOverflow{false};
+bool recoverClock=false;
+uint64_t recoveredSerial=0;
 unsigned renderGeneration=0;
 uint64_t sequence=0;
 int rate=48000;
 int64_t nowNs(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return int64_t(t.tv_sec)*1000000000LL+t.tv_nsec;}
-void clearAudio(unsigned g){pending.clear();synth->panic();synth->resetClock();renderGeneration=g;}
+void clearAudio(unsigned g){pending.clear();synth->panic();renderGeneration=g;}
 aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t frames){
     const int64_t start=nowNs();
-    // Snapshot the producer head before generation. A flush concurrent with
-    // this callback must not cause post-flush events in a newer generation
-    // to be consumed under an older generation snapshot.
-    unsigned t=tail.load(std::memory_order_relaxed);
-    const unsigned h=head.load(std::memory_order_acquire);
-    const unsigned g=generation.load(std::memory_order_acquire);
+    // Note generation only. Transport events have their own ring and heap,
+    // so a panic cannot discard a queued Start/Stop/Continue/SPP or pulse.
+    unsigned noteLimit=notes.snapshotHead(),clockLimit=clocks.snapshotHead();
+    unsigned g=generation.load(std::memory_order_acquire);
     if(g!=renderGeneration)clearAudio(g);
-    if(overflow.exchange(false,std::memory_order_acq_rel)){
-        clearAudio(g);tail.store(h,std::memory_order_release);t=h;
+    bool discard=overflow.exchange(false,std::memory_order_acq_rel);
+    if(discard)clearAudio(g);
+    ld::TimedEvent e;
+    while(notes.popUntil(noteLimit,e)){
+        if(!discard&&e.generation==g&&!pending.push(e)){
+            dropped.fetch_add(1);clearAudio(g);discard=true;
+        }
     }
-    bool full=false;
-    // Fixed ring, fixed heap, no dynamic allocation on the audio thread.
-    for(;t!=h;t=(t+1)%cap){
-        const auto e=queue[t];
-        if(e.generation==g&&!pending.push(e)){full=true;break;}
+    if(clockOverflow.exchange(false,std::memory_order_acq_rel))recoverClock=true;
+    while(clocks.popUntil(clockLimit,e)){
+        if(e.seq<=recoveredSerial)continue;
+        if(!clockPending.push(e)){recoverClock=true;dropped.fetch_add(1);}
     }
-    if(full){dropped.fetch_add(1);clearAudio(g);t=h;}
-    tail.store(t,std::memory_order_release);
+    if(recoverClock){
+        ld::ClockSnapshot snapshot;uint64_t serial=0;
+        if(journal.trySnapshot(snapshot,serial)){
+            // Overload is exceptional: silence notes and recover the most
+            // recently received transport state. Do not replay its ticks.
+            clearAudio(g);clockPending.clear();synth->restoreClock(snapshot,start);
+            recoveredSerial=serial;recoverClock=false;
+        }
+    }
     auto* out=static_cast<float*>(data);
     int cursor=0;
-    while(!pending.empty()){
-        int at=ld::frameOffset(pending.top().ns,start,rate,frames);
+    while(!pending.empty()||!clockPending.empty()){
+        bool useClock=pending.empty()||(!clockPending.empty()&&ld::earlier(clockPending.top(),pending.top()));
+        auto &next=useClock?clockPending.top():pending.top();
+        int at=ld::frameOffset(next.ns,start,rate,frames);
         if(at>=frames)break;
         if(at>cursor){synth->render(out+cursor*2,at-cursor);cursor=at;}
-        auto e=pending.pop();synth->timedEvent(e.event,e.ns);
+        auto event=useClock?clockPending.pop():pending.pop();
+        synth->timedEvent(event.event,event.ns);
     }
     if(cursor<frames)synth->render(out+cursor*2,frames-cursor);
     for(int c=0;c<4;c++)memoryCounts[c].store(int(synth->memoryCount(c)),std::memory_order_relaxed);
@@ -66,7 +83,7 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
 void error(AAudioStream*,void*,aaudio_result_t e){fault.store(e);}
 void stop(){
     if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
-    synth.reset();for(auto &c:memoryCounts)c.store(0);pending.clear();head.store(0);tail.store(0);overflow.store(false);
+    synth.reset();for(auto &c:memoryCounts)c.store(0);pending.clear();clockPending.clear();notes.reset();clocks.reset();overflow.store(false);clockOverflow.store(false);recoverClock=false;recoveredSerial=0;
     renderGeneration=generation.load();tempo.store(0);transport.store(0);
 }
 }
@@ -91,21 +108,33 @@ extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNI
     }
     if(device!=0&&AAudioStream_getDeviceId(stream)!=device){stop();return AAUDIO_ERROR_UNAVAILABLE;}
     rate=AAudioStream_getSampleRate(stream);synth=std::make_unique<ld::Synth>(rate,userLoaded?&userFrames:nullptr,customLoaded?&customWeights:nullptr);
+    synth->restoreClock(journal.producerSnapshot(),nowNs());
     AAudioStream_setBufferSizeInFrames(stream,2*AAudioStream_getFramesPerBurst(stream));
     rc=AAudioStream_requestStart(stream);if(rc!=AAUDIO_OK){stop();return rc;}
     return rate;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_stop(JNIEnv*,jclass){stop();}
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_flush(JNIEnv*,jclass){generation.fetch_add(1,std::memory_order_acq_rel);}
+extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_resetTransport(JNIEnv*,jclass){
+    // Service teardown only, after stream close and MIDI disconnection.
+    if(!stream)journal.reset(++sequence);
+}
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_send(JNIEnv*,jclass,jint s,jint a,jint b,jlong timestamp){
-    if(!stream)return;
-    const unsigned h=head.load(std::memory_order_relaxed),next=(h+1)%cap;
-    if(next==tail.load(std::memory_order_acquire)){dropped.fetch_add(1);overflow.store(true,std::memory_order_release);return;}
     const int64_t now=nowNs();
-    // Android MIDI timestamps use CLOCK_MONOTONIC. A zero timestamp means now.
     const int64_t when=timestamp<=0?now:std::min<int64_t>(timestamp,now+250000000LL);
-    queue[h]={{s,a,b},when,++sequence,generation.load(std::memory_order_acquire)};
-    head.store(next,std::memory_order_release);
+    if(ld::isTransport(s)){
+        uint64_t seq=++sequence;
+        // Keep receiving clock while audio is stopped/recovering.
+        journal.record(s,a,b,when,seq);
+        if(stream&&!clocks.push({{s,a,b},when,seq,0})){
+            dropped.fetch_add(1);clockOverflow.store(true,std::memory_order_release);
+        }
+        return;
+    }
+    if(!stream)return;
+    if(!notes.push({{s,a,b},when,++sequence,generation.load(std::memory_order_acquire)})){
+        dropped.fetch_add(1);overflow.store(true,std::memory_order_release);
+    }
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_fault(JNIEnv*,jclass){return fault.load();}
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_xruns(JNIEnv*,jclass){return stream?AAudioStream_getXRunCount(stream):-1;}
