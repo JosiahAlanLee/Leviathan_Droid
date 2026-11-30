@@ -52,6 +52,7 @@ class Synth {
     unsigned controlTick=0;
     std::array<std::array<float,128>,4> scope{};
     unsigned scopeCursor=0,scopeVersion=0;
+    bool collectScope=true;
     float clockGain=1;
 public:
     explicit Synth(float rate=48000,const UserFrames* user=nullptr,const Weights* custom=nullptr):sr(rate),rom(user),decoder(custom),memories{AudioMemory(rate),AudioMemory(rate),AudioMemory(rate),AudioMemory(rate)} {
@@ -71,6 +72,8 @@ public:
         for(const auto &v:voices)if(v.active&&v.engine>=0&&v.engine<7)++result[v.engine];
         return result;
     }
+    void setScopeCollection(bool enabled){collectScope=enabled;}
+    void advanceReferenceClock(int frames){clock.advance(double(frames)/sr);}
     unsigned traceVersion()const{return scopeVersion;}
     float trace(int part,int sample)const{return scope[part][(scopeCursor+unsigned(sample))%128];}
     size_t memoryCount(int part)const{return memories[std::clamp(part,0,3)].count();}
@@ -251,12 +254,12 @@ public:
                 int source=parts[c].program.v[42]==4?c:parts[c].program.v[42];
                 memories[c].capture(sum[source],parts[c].program.v[38],parts[c].program.v[40]/127.f,dcCoef);
             }
-            if((tick&7)==0){
+            if(collectScope&&(tick&7)==0){
                 for(int c=0;c<4;c++)scope[c][scopeCursor]=std::clamp(sum[c],-1.f,1.f);
                 if(++scopeCursor==128){scopeCursor=0;++scopeVersion;}
             }
             coupling.end(sum,dcCoef);
-            out[n*2]=.8f*std::tanh(l);out[n*2+1]=.8f*std::tanh(r);
+            out[n*2]=l==0?0.f:.8f*std::tanh(l);out[n*2+1]=r==0?0.f:.8f*std::tanh(r);
         }
     }
 };

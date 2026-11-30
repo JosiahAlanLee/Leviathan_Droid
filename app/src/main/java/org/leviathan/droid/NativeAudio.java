@@ -7,7 +7,10 @@ final class NativeAudio {
     static synchronized native float[] scope();
     static synchronized native int memoryFrames(int part);
     static synchronized native int deadlineMisses();
-    static synchronized native int start(int device,int mode,int bursts);
+    static synchronized native int start(int device,int mode,int bursts,int format,int rate);
+    static synchronized native int format();
+    static synchronized native void reference(int mode);
+    static synchronized native boolean referencePlaying();
     static synchronized native int bufferFrames();
     static synchronized native int burstFrames();
     static synchronized native int capacityFrames();

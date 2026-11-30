@@ -46,6 +46,8 @@ public final class SynthService extends Service {
     private static final String FRAME_FILE="user-frames.pcm";
     private String audioState="Stopped",midiState="No MIDI source";
     private int audioMode=0,bufferChoice=-1,effectiveMode=1,previousXruns=-1,bufferGrowths=0;
+    private int pcmChoice=0,rateChoice=0;
+    private static final int[] RATE_REQUEST={0,44100,48000};
     private boolean adaptiveBuffer=true,scopeVisible=true;
     private long lastBufferAttempt=0;
     private String bufferNotice="";
@@ -100,6 +102,8 @@ public final class SynthService extends Service {
         preferredPort=prefs.getInt("port",0);
         preferredRoute=prefs.getString("route","");
         audioMode=Math.max(0,Math.min(2,prefs.getInt("audioMode",0)));
+        pcmChoice=Math.max(0,Math.min(1,prefs.getInt("pcmChoice",0)));
+        rateChoice=Math.max(0,Math.min(2,prefs.getInt("rateChoice",0)));
         bufferChoice=Math.max(-1,Math.min(3,prefs.getInt("bufferChoice",-1)));
         adaptiveBuffer=prefs.getBoolean("adaptiveBuffer",true);
         scopeVisible=prefs.getBoolean("scopeVisible",true);NativeAudio.setScopeEnabled(scopeVisible);
@@ -169,13 +173,13 @@ public final class SynthService extends Service {
             NativeAudio.setUserFrames(userFrames);
             if(!NativeAudio.setModel(model)){NativeAudio.setModel(null);modelState="Native validation failed; factory fallback";}
             effectiveMode=AudioPolicy.mode(audioMode,bluetoothAvailable(target));
-            int r=NativeAudio.start(target,effectiveMode,AudioPolicy.initialBursts(bufferChoice,effectiveMode));
+            int r=NativeAudio.start(target,effectiveMode,AudioPolicy.initialBursts(bufferChoice,effectiveMode),pcmChoice,RATE_REQUEST[rateChoice]);
             // Auto tries shared compatibility mode if low-latency open fails.
             // Never silently substitute a different explicitly selected device.
             if(r<=0&&audioMode==0&&effectiveMode==1){
-                effectiveMode=2;r=NativeAudio.start(target,2,AudioPolicy.initialBursts(bufferChoice,2));
+                effectiveMode=2;r=NativeAudio.start(target,2,AudioPolicy.initialBursts(bufferChoice,2),pcmChoice,RATE_REQUEST[rateChoice]);
             }
-            if(r<=0){rate=0;audioState="Audio open failed ("+r+"); retrying";retryAt=SystemClock.elapsedRealtime()+1500;return;}
+            if(r<=0){rate=0;audioState="Audio open failed ("+r+") / "+(pcmChoice==1?"PCM16":"Float")+" / requested "+(rateChoice==0?"native":RATE_REQUEST[rateChoice]+" Hz")+"; retrying";retryAt=SystemClock.elapsedRealtime()+1500;return;}
             rate=r;previousXruns=NativeAudio.xruns();lastBufferAttempt=0;bufferGrowths=0;bufferNotice="";
             for(int c=0;c<4;c++){
                 NativeAudio.send(0xc0|c,params[c][0],0,0);
@@ -259,6 +263,31 @@ public final class SynthService extends Service {
         }).show();
     }
     public boolean scopeVisible(){return scopeVisible;}
+    public void chooseUsbDiagnostics(Activity host){
+        if(rate<=0){new AlertDialog.Builder(host).setMessage("Start instrument and select the Mbox output first.").setPositiveButton("Close",null).show();return;}
+        String[] items={"Play 440 Hz reference — both channels","Play 440 Hz reference — left only",
+            "Play 440 Hz reference — right only","Stop reference","Mbox test baseline: PCM16 / 48 kHz / Compatible / 8 bursts",
+            "Audio performance settings"};
+        new AlertDialog.Builder(host).setTitle("USB diagnostics / "+deviceName(NativeAudio.device()))
+            .setItems(items,(d,i)->{
+                if(i<3){
+                    final int requested=i+1;
+                    new AlertDialog.Builder(host).setMessage("Three-second reference at −24 dBFS. Turn monitor/headphone volume down first. The synth is temporarily bypassed and held notes cleared.")
+                        .setPositiveButton("Play",(dd,w)->{synchronized(state){cancelRecallLocked();NativeAudio.flush();NativeAudio.reference(requested);}})
+                        .setNegativeButton("Cancel",null).show();
+                }else if(i==3)NativeAudio.reference(0);
+                else if(i==4){
+                    new AlertDialog.Builder(host).setMessage("Use this candidate configuration on the currently selected output? It restarts audio and erases volatile capture. MIDI transport is retained.")
+                        .setPositiveButton("Apply",(dd,w)->{
+                            synchronized(state){
+                                audioMode=2;pcmChoice=1;rateChoice=2;bufferChoice=2;
+                                prefs.edit().putInt("audioMode",audioMode).putInt("pcmChoice",pcmChoice).putInt("rateChoice",rateChoice).putInt("bufferChoice",bufferChoice).apply();
+                                closeAudio();retryAt=0;openAudio();
+                            }
+                        }).setNegativeButton("Cancel",null).show();
+                }else chooseAudioSettings(host);
+            }).setNegativeButton("Close",null).show();
+    }
     public void chooseAudioSettings(Activity host){
         LinearLayoutCompat box=new LinearLayoutCompat(host);
         android.widget.TextView explanation=new android.widget.TextView(host);
@@ -269,14 +298,20 @@ public final class SynthService extends Service {
         android.widget.Spinner buf=new android.widget.Spinner(host);
         buf.setAdapter(new android.widget.ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,new String[]{"Recommended buffer","2 bursts","4 bursts","8 bursts","12 bursts"}));
         buf.setSelection(bufferChoice+1);box.addView(buf);
+        android.widget.Spinner pcm=new android.widget.Spinner(host);
+        pcm.setAdapter(new android.widget.ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,new String[]{"Float PCM (legacy)","Signed PCM16"}));pcm.setSelection(pcmChoice);box.addView(pcm);
+        android.widget.Spinner sampleRate=new android.widget.Spinner(host);
+        sampleRate.setAdapter(new android.widget.ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,new String[]{"Device native rate","44.1 kHz requested","48 kHz requested"}));sampleRate.setSelection(rateChoice);box.addView(sampleRate);
         android.widget.CheckBox adapt=new android.widget.CheckBox(host);adapt.setText("Grow buffer on underruns (up to 16 bursts / device capacity)");adapt.setChecked(adaptiveBuffer);box.addView(adapt);
         android.widget.CheckBox scope=new android.widget.CheckBox(host);scope.setText("Show live waveforms");scope.setChecked(scopeVisible);box.addView(scope);
         new AlertDialog.Builder(host).setTitle("Audio performance").setView(box)
             .setPositiveButton("Apply",(d,w)->{
                 int m=mode.getSelectedItemPosition(),b=buf.getSelectedItemPosition()-1;
-                boolean reopen=m!=audioMode||b!=bufferChoice;
+                int p=pcm.getSelectedItemPosition(),r=sampleRate.getSelectedItemPosition();
+                boolean reopen=m!=audioMode||b!=bufferChoice||p!=pcmChoice||r!=rateChoice;
+                pcmChoice=p;rateChoice=r;
                 audioMode=m;bufferChoice=b;adaptiveBuffer=adapt.isChecked();scopeVisible=scope.isChecked();
-                prefs.edit().putInt("audioMode",audioMode).putInt("bufferChoice",bufferChoice).putBoolean("adaptiveBuffer",adaptiveBuffer).putBoolean("scopeVisible",scopeVisible).apply();
+                prefs.edit().putInt("audioMode",audioMode).putInt("bufferChoice",bufferChoice).putInt("pcmChoice",pcmChoice).putInt("rateChoice",rateChoice).putBoolean("adaptiveBuffer",adaptiveBuffer).putBoolean("scopeVisible",scopeVisible).apply();
                 NativeAudio.setScopeEnabled(scopeVisible);
                 if(reopen){closeAudio();retryAt=0;openAudio();}
                 else if(rate>0)previousXruns=NativeAudio.xruns();
@@ -631,9 +666,9 @@ public final class SynthService extends Service {
         if(rate==0)return audioState+" | "+modelState;
         int b=NativeAudio.bpm(),buf=NativeAudio.bufferMicros();
         String t=android.os.Build.VERSION.SDK_INT>=29?(" | thermal "+power.getCurrentThermalStatus()):"";
-        return rate+" Hz | "+deviceName(NativeAudio.device())+" | xruns "+NativeAudio.xruns()+" | queue drops "+NativeAudio.dropped()+
+        return rate+" Hz | "+(NativeAudio.format()==1?"PCM16":"Float")+" | "+deviceName(NativeAudio.device())+" | xruns "+NativeAudio.xruns()+" | queue drops "+NativeAudio.dropped()+
             "\n"+(effectiveMode==2?"Compatible":"Low latency")+" requested / "+(NativeAudio.performanceMode()==12?"low latency":NativeAudio.performanceMode()==11?"power saving":"none")+" actual | "+NativeAudio.bufferFrames()+"/"+NativeAudio.capacityFrames()+" frames · burst "+NativeAudio.burstFrames()+" · growths "+bufferGrowths+(bufferNotice.isEmpty()?"":" · "+bufferNotice)+
-            "\nCallback mean "+(NativeAudio.meanLoad()/10.0)+"% / peak "+(NativeAudio.peakLoad()/10.0)+"% | misses "+NativeAudio.deadlineMisses()+" | "+modelState+
+            "\nCallback mean "+(NativeAudio.meanLoad()/10.0)+"% / peak "+(NativeAudio.peakLoad()/10.0)+"% | misses "+NativeAudio.deadlineMisses()+" | "+modelState+(NativeAudio.referencePlaying()?" | REFERENCE":"")+
             "\n"+(b>0?String.format(java.util.Locale.US,"Clock %.1f BPM",b/1000.0):"Clock unlocked")+
             (NativeAudio.running()?" / running":" / stopped")+" | "+(buf>=0?String.format(java.util.Locale.US,"output queue %.1f ms",buf/1000.0):"output queue unavailable")+t;
     }
