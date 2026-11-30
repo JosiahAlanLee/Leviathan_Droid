@@ -25,6 +25,7 @@ jobs:
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/clock_divisions_test.cpp -o /tmp/ld-clockdiv && /tmp/ld-clockdiv
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/memory_test.cpp -o /tmp/ld-memory && /tmp/ld-memory
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/transport_test.cpp -o /tmp/ld-transport && /tmp/ld-transport
+      - run: javac -d /tmp/ld-evolution app/src/main/java/org/leviathan/droid/Program.java app/src/main/java/org/leviathan/droid/PerformanceFile.java app/src/main/java/org/leviathan/droid/Evolution.java tests/EvolutionTest.java && java -cp /tmp/ld-evolution org.leviathan.droid.EvolutionTest
   apk:
     runs-on: ubuntu-latest
     steps:

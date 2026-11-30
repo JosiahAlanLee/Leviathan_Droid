@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("Load",(dd,w)->{if(synth!=null){synth.loadCoupledPreset(i);refresh();}})
                     .setNegativeButton("Cancel",null).show()).show();
         });
+        button(root,"Evolution lab",()->{if(synth!=null)evolutionDialog();});
         button(root,"Performance banks (64 slots)",()->{if(synth!=null)bankDialog();});
         button(root,"MIDI bank control",()->{
             if(synth==null)return;
@@ -90,7 +91,7 @@ public final class MainActivity extends Activity {
                 startActivityForResult(i,SAVE_PATCH);
             }catch(java.io.IOException e){toast(e.getMessage());}
         });
-        button(root,"Save performance",()->{if(synth!=null){synth.save();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();}});
+        button(root,"Save performance",()->{if(synth!=null){if(synth.evolving())toast("Accept or cancel the evolution audition first");else{synth.save();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();}}});
         for(int ch=0;ch<4;ch++){
             final int c=ch;
             TextView label=new TextView(this);partLabels[ch]=label;label.setText("PART "+(ch+1)+" / MIDI CH "+(ch+1));label.setTextSize(18);root.addView(label);
@@ -117,6 +118,79 @@ public final class MainActivity extends Activity {
         }
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    private void evolutionDialog(){
+        if(synth==null)return;
+        if(!synth.evolving()){startEvolution();return;}
+        String[] actions={"Audition parent","Audition a child","Morph parent ↔ child","Breed two children",
+            "Promote audition → next generation","Reroll children (same parent)","Accept audition as performance","Cancel / restore original"};
+        new android.app.AlertDialog.Builder(this).setTitle(synth.evolutionStatus()).setItems(actions,(d,i)->{
+            if(synth==null||!synth.evolving())return;
+            switch(i){
+            case 0:synth.previewEvolution(-1,0);refresh();break;
+            case 1:chooseEvolutionChild(false);break;
+            case 2:chooseEvolutionChild(true);break;
+            case 3:chooseBreedFirst();break;
+            case 4:synth.nextEvolution(true);refresh();toast("Next generation: audition a child");break;
+            case 5:synth.nextEvolution(false);refresh();toast("New children generated");break;
+            case 6:confirmFinish(true);break;
+            case 7:confirmFinish(false);break;
+            default:break;
+            }
+        }).setNegativeButton("Close / play",null).show();
+    }
+    private void startEvolution(){
+        LinearLayout content=new LinearLayout(this);content.setOrientation(1);content.setPadding(24,16,24,8);
+        TextView info=new TextView(this);
+        info.setText("Six deterministic children per generation. Previews restart audio and erase volatile capture buffers. Original patch is protected until Accept. MIDI clock continues.");
+        content.addView(info);
+        TextView seedLabel=new TextView(this);seedLabel.setText("Seed (signed integer)");content.addView(seedLabel);
+        EditText seed=new EditText(this);seed.setSingleLine(true);seed.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);seed.setText("42");content.addView(seed);
+        Spinner profile=new Spinner(this);
+        ArrayAdapter<String> profiles=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,Evolution.PROFILES);
+        profiles.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);profile.setAdapter(profiles);profile.setSelection(1);content.addView(profile);
+        String[] scopes={"All four parts","Part 1","Part 2","Part 3","Part 4"};
+        Spinner scope=new Spinner(this);ArrayAdapter<String> scoped=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,scopes);
+        scoped.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);scope.setAdapter(scoped);content.addView(scope);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("New evolution session").setView(content)
+            .setPositiveButton("Begin",null).setNegativeButton("Cancel",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            long value;
+            try{value=Long.parseLong(seed.getText().toString().trim());}
+            catch(NumberFormatException e){seed.setError("Enter a signed 64-bit integer");return;}
+            if(synth==null){dialog.dismiss();return;}
+            int selected=scope.getSelectedItemPosition();
+            synth.beginEvolution(value,profile.getSelectedItemPosition(),selected==0?15:1<<(selected-1));
+            dialog.dismiss();refresh();evolutionDialog();
+        }));dialog.show();
+    }
+    private void chooseEvolutionChild(boolean morph){
+        if(synth==null||!synth.evolving())return;
+        new android.app.AlertDialog.Builder(this).setTitle(morph?"Morph toward child":"Audition child").setItems(synth.evolutionChildren(),(d,i)->{
+            if(synth==null||!synth.evolving())return;
+            if(!morph){synth.previewEvolution(i,100);refresh();return;}
+            String[] amounts={"25%","50%","75%","100%"};
+            new android.app.AlertDialog.Builder(this).setTitle("Morph amount (discrete controls switch at 50%)")
+                .setItems(amounts,(a,p)->{if(synth!=null&&synth.evolving()){synth.previewEvolution(i,25*(p+1));refresh();}}).show();
+        }).show();
+    }
+    private void chooseBreedFirst(){
+        if(synth==null||!synth.evolving())return;
+        new android.app.AlertDialog.Builder(this).setTitle("First child").setItems(synth.evolutionChildren(),(d,a)->{
+            if(synth==null||!synth.evolving())return;
+            String[] labels=synth.evolutionChildren();
+            new android.app.AlertDialog.Builder(this).setTitle("Second child").setItems(labels,(dd,b)->{
+                if(synth==null||!synth.evolving())return;
+                if(a==b){toast("Choose two different children");return;}
+                synth.breedEvolution(a,b);refresh();
+            }).show();
+        }).show();
+    }
+    private void confirmFinish(boolean accept){
+        new android.app.AlertDialog.Builder(this).setMessage(accept?
+            "Commit the exact generated audition (not subsequent live edits)?":"Restore the original pre-session performance?")
+            .setPositiveButton(accept?"Accept":"Restore",(d,w)->{if(synth!=null){synth.finishEvolution(accept);refresh();}})
+            .setNegativeButton("Back",null).show();
+    }
     private void bankDialog(){
         if(synth==null)return;
         String[] banks={"Bank 1","Bank 2","Bank 3","Bank 4"};
@@ -296,7 +370,7 @@ public final class MainActivity extends Activity {
     private void release(int c){if(audition[c]){audition[c]=false;if(synth!=null)synth.send(0x80|c,48+c*5,0);}}
     private void refresh(){
         if(synth==null){status.setText("Service connecting");return;}
-        status.setText(synth.status());midiStatus.setText(synth.midiStatus());performanceStatus.setText(synth.routingStatus());memoryStatus.setText(synth.memoryStatus());
+        status.setText(synth.status());midiStatus.setText(synth.midiStatus());performanceStatus.setText(synth.routingStatus()+(synth.evolving()?"\n"+synth.evolutionStatus():""));memoryStatus.setText(synth.memoryStatus());
         for(int c=0;c<4;c++){
             int[] p=synth.part(c);
             engines[c].setText(names[p[0]]);

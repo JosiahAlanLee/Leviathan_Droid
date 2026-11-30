@@ -15,3 +15,5 @@ Wave 1: foreground prototype. Stock Android, four parts on channels 1–4, eight
 Set Zaquencer track channels to 1,2,3,4; Alpha type CC16 and Beta type CC17. Connect its DIN output to a class-compliant USB MIDI interface attached to a powered hub. Connect audio interface to hub and select USB audio via Android. Begin with mixer level down. Confirm notes, releases, all four algorithms, macro changes, chords, transport stop, USB removal/reconnect and thermal performance. Test both internal audio and USB. Stock Android only.
 
 - Wave 7: internal capture, two-grain playback, eight-harmonic spectral imprint, bounded recursive capture and diagnostics. See docs/WAVE7.md. Future: patch evolution, recurrent neural dynamics, multichannel/external audio.
+
+- Wave 8: seeded patch evolution, scoped profiles, six children per generation, grouped crossover, discrete morph previews, protected original and explicit acceptance. See docs/WAVE8.md. Wave 9 recurrent learned modulation remains next.

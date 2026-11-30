@@ -1,0 +1,23 @@
+# Wave 8 — Evolution lab
+
+Human selection, not autonomous fitness scoring. No ML model training or new DSP engine. A performance is the genome, with four parts and existing schema-5 parameters. All synthesis, controller settings and MIDI transport fix retained.
+
+## Workflow
+Start instrument, choose Evolution lab, enter signed 64-bit seed, select profile and all parts or one part. The original pre-session performance is snapshotted and persisted. Six children per generation are generated from the current parent, seed, generation and child index using Java Random with mixed seeds. Reopening the same seed/profile/scope on the exact same parent produces the same candidates. Generation 0 is the original parent. No note sequence or MIDI changes generated.
+
+- Micro: modest nudges to Alpha/Beta and X/Y/Z/W base values (maximum 9 units).
+- Timbre: larger nudges (maximum 36), active macro endpoint and existing feedback depth adjustments, internal dynamics rate, applicable neural mix/ROM bank. No new feedback routes or topology changes.
+- Structural: broader changes (maximum 64), possible engine/source/shaper/filter selections, macro routes, modest signed new coupling depths, register clock/mode/seed. New source choices exclude volatile-memory sources and new ROM choices exclude the user bank. Existing user/memory choices may survive. No guarantee a candidate sounds good; selection is by listening.
+- Output gain, tremolo depth, capture mode, capture retention/input, MIDI mapping, hardware routing, custom waveform/model assets and unselected parts are protected from generated changes. Master limiter remains in place; listen at low level. No automatic candidate selection or changing patches on incoming notes.
+
+Audition parent or any child; close dialog and play using touch or external MIDI. Morph generates a 25/50/75/100% static intermediate patch, not continuous audio morphing. Continuous genes interpolate, categorical choices and seeds switch at midpoint; macro routes with changed destinations and coupling depths with changed source/destination switch coherently. Breed two children with deterministic grouped crossover; route triples and topology groups are inherited together. Promote audition selects it as parent and advances generation. Reroll creates new children from unchanged parent. No saved genealogy beyond current session.
+
+Accept commits exact generated audition, not temporary edits or incoming CC automation made while auditioning. Cancel restores original snapshot even after promotions. Session survives Activity detach/rotation while service lives; process death or service destruction ends session and keeps original saved patch. Lifecycle saves keep original, not previews. Slot store/export rejected until Accept or Cancel. Other successful slot/import/preset recalls (including remote MIDI recall) supersede the session; invalid/empty recall does not. Global hardware/model/WAV changes are independent. No new persistence schema or file format.
+
+## Runtime tradeoffs
+Every preview, promotion, reroll, accept and cancel uses existing stop/reopen path, clearing held notes and volatile audio capture and recreating register contents. External transport intent, tempo and phase restore through the Wave 7 transport journal; no need for another Start if pulses continue. No gapless A/B or audio memory preservation. Preview only between notes or with a running external sequence; a note played while reopening may be lost. Preserve important capture by not entering previews until it is no longer needed. The protected capture controls do not protect the audio buffer itself.
+
+## Validation
+Pure Java host tests exercise deterministic generation across scopes/profiles, parameter ranges, protected genes, unselected parts, no-op avoidance, schema round-trip, immutable parent/original snapshots, grouped crossover, morph midpoint behavior and generation promotion/reroll. Existing native transport tests run unchanged. No real Pixel listening or Android lifecycle/USB verification yet.
+
+Device acceptance: start at 120 BPM with tremolo enabled. Store a baseline slot, begin with seed 42 and Timbre; audition two children and parent, confirm clock still runs and new notes modulate. Breed two children, audition 50% morph, promote, reroll, cancel and compare baseline .ldp export bytes. Repeat Accept and restart to check persistence. Kill/recreate service during audition to verify original stored patch. Recall a slot remotely mid-session and verify session ends, no stale audition overwrites recall. Check thermal/underrun telemetry, and confirm preview erases volatile capture. No physical hardware claims.
