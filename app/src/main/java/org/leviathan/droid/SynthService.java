@@ -50,10 +50,18 @@ public final class SynthService extends Service {
     @Override public void onCreate(){
         super.onCreate();
         prefs=getSharedPreferences("instrument",MODE_PRIVATE);
+        // Wave 1 Activity.getPreferences() used the local Activity class name.
+        // Migrate existing engine/macro settings once; never overwrite Wave 2.
+        SharedPreferences legacy=getSharedPreferences("MainActivity",MODE_PRIVATE);
         for(int c=0;c<4;c++){
-            int[] defaults={c,32,45,0,89};
-            for(int k=0;k<5;k++)params[c][k]=prefs.getInt("p"+c+"_"+k,defaults[k]);
+            int[] defaults={legacy.getInt("engine"+c,c),legacy.getInt("macro"+c+"_0",32),
+                legacy.getInt("macro"+c+"_1",45),0,89};
+            for(int k=0;k<5;k++){
+                int value=prefs.getInt("p"+c+"_"+k,defaults[k]);
+                params[c][k]=Math.max(0,Math.min(k==0?3:127,value));
+            }
         }
+        save();
         preferredMidi=prefs.getString("midi","");
         preferredPort=prefs.getInt("port",0);
         preferredRoute=prefs.getString("route","");
