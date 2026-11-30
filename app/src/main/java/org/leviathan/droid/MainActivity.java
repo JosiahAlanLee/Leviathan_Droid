@@ -9,9 +9,9 @@ import android.widget.*;
 public final class MainActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private SynthService synth;
-    private boolean bound=false,updating=false;
+    private boolean bound=false;
     private TextView status,midiStatus;
-    private final Spinner[] engines=new Spinner[4];
+    private final Button[] engines=new Button[4];
     private final SeekBar[][] sliders=new SeekBar[4][4];
     private final boolean[][] touching=new boolean[4][4];
     private final boolean[] audition=new boolean[4];
@@ -45,14 +45,12 @@ public final class MainActivity extends Activity {
         for(int ch=0;ch<4;ch++){
             final int c=ch;
             TextView label=new TextView(this);label.setText("PART "+(ch+1)+" / MIDI CH "+(ch+1));label.setTextSize(18);root.addView(label);
-            Spinner select=new Spinner(this);engines[ch]=select;
-            select.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));
-            select.setSelection(ch);
-            select.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-                public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
-                    if(!updating&&synth!=null&&synth.part(c)[0]!=pos)synth.edit(c,0,pos);
-                }
-                public void onNothingSelected(AdapterView<?> p){}
+            Button select=new Button(this);engines[ch]=select;
+            select.setText(names[ch]);
+            select.setOnClickListener(v->{
+                if(synth==null)return;
+                new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" engine")
+                    .setItems(names,(dialog,pos)->{if(synth!=null){synth.edit(c,0,pos);synth.save();refresh();}}).show();
             });root.addView(select);
             slider(root,ch,0,"Alpha / CC16");slider(root,ch,1,"Beta / CC17");
             slider(root,ch,2,"Beat tremolo / CC18");slider(root,ch,3,"Level / CC7");
@@ -68,13 +66,12 @@ public final class MainActivity extends Activity {
     private void release(int c){if(audition[c]){audition[c]=false;if(synth!=null)synth.send(0x80|c,48+c*5,0);}}
     private void refresh(){
         if(synth==null){status.setText("Service connecting");return;}
-        status.setText(synth.status());midiStatus.setText(synth.midiStatus());updating=true;
+        status.setText(synth.status());midiStatus.setText(synth.midiStatus());
         for(int c=0;c<4;c++){
             int[] p=synth.part(c);
-            if(engines[c].getSelectedItemPosition()!=p[0])engines[c].setSelection(p[0],false);
+            engines[c].setText(names[p[0]]);
             for(int k=0;k<4;k++)if(!touching[c][k])sliders[c][k].setProgress(p[k+1]);
         }
-        updating=false;
     }
     private void button(LinearLayout root,String label,Runnable r){Button b=new Button(this);b.setText(label);b.setOnClickListener(v->r.run());root.addView(b);}
     private void slider(LinearLayout root,int c,int k,String name){
