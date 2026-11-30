@@ -1,4 +1,4 @@
-# Leviathan Droid — Wave 8
+# Leviathan Droid — Wave 9
 
 Four-part external-MIDI synthesizer for stock Android and Zaquencer. This is an instrument-runtime prototype; see hardware acceptance before live use. No tracker, network or root.
 
@@ -17,6 +17,8 @@ Wave 6 adds four 16-slot performance banks, MIDI learn, input channel mapping, o
 Wave 7: four volatile two-second internal audio memories, granular playback and short-window spectral imprint. See docs/WAVE7.md.
 
 Wave 8: deterministic patch evolution, scoped mutations, morph/crossover, parent audition, promotion and explicit accept/restore. See docs/WAVE8.md. No schema change.
+
+Wave 9: responsive one/two/four-column instrument panel, live part scopes, matrix overview, quick banks and learned recurrent spectrum. See docs/WAVE9.md.
 
 Host smoke tests:
 - c++ -std=c++17 -O2 tests/memory_test.cpp -o /tmp/ld-memory && /tmp/ld-memory
