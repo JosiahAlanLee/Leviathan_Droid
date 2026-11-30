@@ -45,6 +45,10 @@ public final class SynthService extends Service {
     private String modelState="Factory decoder";
     private static final String FRAME_FILE="user-frames.pcm";
     private String audioState="Stopped",midiState="No MIDI source";
+    private int audioMode=0,bufferChoice=-1,effectiveMode=1,previousXruns=-1,bufferGrowths=0;
+    private boolean adaptiveBuffer=true,scopeVisible=true;
+    private long lastBufferAttempt=0;
+    private String bufferNotice="";
     private final Runnable poll=new Runnable(){
         public void run(){
             if(destroyed)return;
@@ -54,6 +58,7 @@ public final class SynthService extends Service {
                     closeAudio();retryAt=SystemClock.elapsedRealtime()+750;
                 }
                 if(rate==0&&focused&&SystemClock.elapsedRealtime()>=retryAt)openAudio();
+                if(rate>0)adaptBuffer();
             }
             if(selectedId==-1&&SystemClock.elapsedRealtime()>=midiRetryAt)autoConnect();
             main.postDelayed(this,500);
@@ -94,6 +99,10 @@ public final class SynthService extends Service {
         preferredMidi=prefs.getString("midi","");
         preferredPort=prefs.getInt("port",0);
         preferredRoute=prefs.getString("route","");
+        audioMode=Math.max(0,Math.min(2,prefs.getInt("audioMode",0)));
+        bufferChoice=Math.max(-1,Math.min(3,prefs.getInt("bufferChoice",-1)));
+        adaptiveBuffer=prefs.getBoolean("adaptiveBuffer",true);
+        scopeVisible=prefs.getBoolean("scopeVisible",true);NativeAudio.setScopeEnabled(scopeVisible);
         power=getSystemService(PowerManager.class);
         audio=getSystemService(AudioManager.class);
         midi=getSystemService(MidiManager.class);
@@ -159,9 +168,15 @@ public final class SynthService extends Service {
         synchronized(state){
             NativeAudio.setUserFrames(userFrames);
             if(!NativeAudio.setModel(model)){NativeAudio.setModel(null);modelState="Native validation failed; factory fallback";}
-            int r=NativeAudio.start(target);
+            effectiveMode=AudioPolicy.mode(audioMode,bluetoothAvailable(target));
+            int r=NativeAudio.start(target,effectiveMode,AudioPolicy.initialBursts(bufferChoice,effectiveMode));
+            // Auto tries shared compatibility mode if low-latency open fails.
+            // Never silently substitute a different explicitly selected device.
+            if(r<=0&&audioMode==0&&effectiveMode==1){
+                effectiveMode=2;r=NativeAudio.start(target,2,AudioPolicy.initialBursts(bufferChoice,2));
+            }
             if(r<=0){rate=0;audioState="Audio open failed ("+r+"); retrying";retryAt=SystemClock.elapsedRealtime()+1500;return;}
-            rate=r;
+            rate=r;previousXruns=NativeAudio.xruns();lastBufferAttempt=0;bufferGrowths=0;bufferNotice="";
             for(int c=0;c<4;c++){
                 NativeAudio.send(0xc0|c,params[c][0],0,0);
                 for(int k=1;k<5;k++)NativeAudio.send(0xb0|c,cc(k),params[c][k],0);
@@ -171,7 +186,46 @@ public final class SynthService extends Service {
         }
         audioState="Running";
     }
+    private void adaptBuffer(){
+        int xruns=NativeAudio.xruns();long now=SystemClock.elapsedRealtime();
+        if(now-lastBufferAttempt<1000)return;
+        int actual=NativeAudio.bufferFrames();
+        int target=AudioPolicy.grow(actual,NativeAudio.burstFrames(),NativeAudio.capacityFrames(),previousXruns,xruns,adaptiveBuffer);
+        previousXruns=xruns;
+        if(target>actual){
+            lastBufferAttempt=now;
+            int result=NativeAudio.resizeBuffer(target);
+            if(result>actual){bufferGrowths++;bufferNotice="";}
+            else bufferNotice="Buffer growth not granted";
+        }
+    }
     private static int cc(int k){return k==4?7:15+k;}
+    private static boolean bluetooth(AudioDeviceInfo d){
+        int t=d.getType();return t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP||t==AudioDeviceInfo.TYPE_BLUETOOTH_SCO||
+            t==AudioDeviceInfo.TYPE_BLE_HEADSET||t==AudioDeviceInfo.TYPE_BLE_SPEAKER||t==AudioDeviceInfo.TYPE_BLE_BROADCAST||t==AudioDeviceInfo.TYPE_HEARING_AID;
+    }
+    private boolean bluetoothAvailable(int target){
+        if(audio==null)return false;
+        for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS))if((target==0||target==d.getId())&&bluetooth(d))return true;
+        return false;
+    }
+    private static String deviceType(int t){
+        switch(t){
+        case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:return "Bluetooth media";
+        case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:return "Bluetooth headset / SCO";
+        case AudioDeviceInfo.TYPE_BLE_HEADSET:case AudioDeviceInfo.TYPE_BLE_SPEAKER:case AudioDeviceInfo.TYPE_BLE_BROADCAST:return "Bluetooth LE";
+        case AudioDeviceInfo.TYPE_HEARING_AID:return "Hearing aid";
+        case AudioDeviceInfo.TYPE_USB_DEVICE:case AudioDeviceInfo.TYPE_USB_HEADSET:case AudioDeviceInfo.TYPE_USB_ACCESSORY:return "USB";
+        case AudioDeviceInfo.TYPE_HDMI:case AudioDeviceInfo.TYPE_HDMI_ARC:case AudioDeviceInfo.TYPE_HDMI_EARC:return "HDMI";
+        case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:return "Speaker";
+        case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:case AudioDeviceInfo.TYPE_WIRED_HEADSET:return "Wired";
+        default:return "Type "+t;
+        }
+    }
+    private String deviceName(int id){
+        if(audio!=null)for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS))if(d.getId()==id)return d.getProductName()+" / "+deviceType(d.getType())+" #"+id;
+        return id==0?"System default / unresolved":"Device #"+id;
+    }
     private static String routeKey(AudioDeviceInfo d){return d.getType()+"|"+d.getProductName()+"|"+d.getAddress();}
     private int routeId(){
         if(preferredRoute.isEmpty())return 0;
@@ -188,7 +242,8 @@ public final class SynthService extends Service {
     };
     private void routeChanged(){
         int target=routeId();
-        if(rate>0&&(target<0||(target>0&&NativeAudio.device()!=target)))closeAudio();
+        if(rate>0&&(target<0||(target>0&&NativeAudio.device()!=target)||
+            (audioMode==0&&AudioPolicy.mode(audioMode,bluetoothAvailable(target))==2&&effectiveMode==1)))closeAudio();
         if(enabled&&focused&&rate==0){retryAt=0;openAudio();}
     }
     public void chooseAudio(Activity host){
@@ -196,12 +251,48 @@ public final class SynthService extends Service {
         keys.add("");names.add("Android default");
         if(audio!=null)for(AudioDeviceInfo d:audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)){
             if(d.getType()==AudioDeviceInfo.TYPE_TELEPHONY)continue;
-            keys.add(routeKey(d));names.add(d.getProductName()+" / type "+d.getType()+" / "+d.getId());
+            keys.add(routeKey(d));names.add(d.getProductName()+" / "+deviceType(d.getType())+" #"+d.getId());
         }
         new AlertDialog.Builder(host).setTitle("Audio output").setItems(names.toArray(new String[0]),(dlg,i)->{
             preferredRoute=keys.get(i);prefs.edit().putString("route",preferredRoute).apply();
             closeAudio();retryAt=0;openAudio();
         }).show();
+    }
+    public boolean scopeVisible(){return scopeVisible;}
+    public void chooseAudioSettings(Activity host){
+        LinearLayoutCompat box=new LinearLayoutCompat(host);
+        android.widget.TextView explanation=new android.widget.TextView(host);
+        explanation.setText("Compatible mode uses shared AAudio without requesting low latency. Auto selects it when a Bluetooth output is available on the chosen route. Actual routing is Android-dependent. Mode/buffer changes reopen audio, clearing notes and volatile captures but preserving MIDI transport.");
+        box.addView(explanation);
+        android.widget.Spinner mode=new android.widget.Spinner(host);
+        mode.setAdapter(new android.widget.ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,AudioPolicy.MODES));mode.setSelection(audioMode);box.addView(mode);
+        android.widget.Spinner buf=new android.widget.Spinner(host);
+        buf.setAdapter(new android.widget.ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,new String[]{"Recommended buffer","2 bursts","4 bursts","8 bursts","12 bursts"}));
+        buf.setSelection(bufferChoice+1);box.addView(buf);
+        android.widget.CheckBox adapt=new android.widget.CheckBox(host);adapt.setText("Grow buffer on underruns (up to 16 bursts / device capacity)");adapt.setChecked(adaptiveBuffer);box.addView(adapt);
+        android.widget.CheckBox scope=new android.widget.CheckBox(host);scope.setText("Show live waveforms");scope.setChecked(scopeVisible);box.addView(scope);
+        new AlertDialog.Builder(host).setTitle("Audio performance").setView(box)
+            .setPositiveButton("Apply",(d,w)->{
+                int m=mode.getSelectedItemPosition(),b=buf.getSelectedItemPosition()-1;
+                boolean reopen=m!=audioMode||b!=bufferChoice;
+                audioMode=m;bufferChoice=b;adaptiveBuffer=adapt.isChecked();scopeVisible=scope.isChecked();
+                prefs.edit().putInt("audioMode",audioMode).putInt("bufferChoice",bufferChoice).putBoolean("adaptiveBuffer",adaptiveBuffer).putBoolean("scopeVisible",scopeVisible).apply();
+                NativeAudio.setScopeEnabled(scopeVisible);
+                if(reopen){closeAudio();retryAt=0;openAudio();}
+                else if(rate>0)previousXruns=NativeAudio.xruns();
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private static final class LinearLayoutCompat extends android.widget.LinearLayout{
+        LinearLayoutCompat(Activity a){super(a);setOrientation(VERTICAL);int p=(int)(16*a.getResources().getDisplayMetrics().density);setPadding(p,p,p,p);}
+    }
+    public String profileSummary(){
+        if(rate==0)return "Audio stopped";
+        int[] active=NativeAudio.engineVoices();
+        StringBuilder b=new StringBuilder("Active voices (includes releases):");
+        if(active!=null)for(int i=0;i<active.length;i++)b.append("\n").append(Program.ENGINES[i]).append(": ").append(active[i]);
+        return b.append("\n\nMean callback: ").append(NativeAudio.meanLoad()/10.0).append("%; peak: ").append(NativeAudio.peakLoad()/10.0)
+            .append("%\nCallbacks: ").append(NativeAudio.callbackCount()).append("; over budget: ").append(NativeAudio.deadlineMisses())
+            .append("\nVoice counts are not CPU attribution. See engine benchmark for isolated host timings.").toString();
     }
     private String midiKey(MidiDeviceInfo d){
         Bundle b=d.getProperties();
@@ -359,6 +450,7 @@ public final class SynthService extends Service {
     }
     public void send(int s,int a,int b){synchronized(state){dispatchLocked(s,a,b,0);}}
     public void clearMemory(int part){synchronized(state){if(part>=0&&part<4)NativeAudio.send(0x110|part,0,0,0);}}
+    public float[] scope(){return NativeAudio.scope();}
     public String memoryStatus(){
         if(rate<=0)return "Memory: audio stopped";
         StringBuilder b=new StringBuilder("Memory (seconds):");
@@ -539,7 +631,9 @@ public final class SynthService extends Service {
         if(rate==0)return audioState+" | "+modelState;
         int b=NativeAudio.bpm(),buf=NativeAudio.bufferMicros();
         String t=android.os.Build.VERSION.SDK_INT>=29?(" | thermal "+power.getCurrentThermalStatus()):"";
-        return rate+" Hz | device "+NativeAudio.device()+" | xruns "+NativeAudio.xruns()+" | queue drops "+NativeAudio.dropped()+"\nCallback peak "+(NativeAudio.peakLoad()/10.0)+"% | deadline misses "+NativeAudio.deadlineMisses()+" | "+modelState+
+        return rate+" Hz | "+deviceName(NativeAudio.device())+" | xruns "+NativeAudio.xruns()+" | queue drops "+NativeAudio.dropped()+
+            "\n"+(effectiveMode==2?"Compatible":"Low latency")+" requested / "+(NativeAudio.performanceMode()==12?"low latency":NativeAudio.performanceMode()==11?"power saving":"none")+" actual | "+NativeAudio.bufferFrames()+"/"+NativeAudio.capacityFrames()+" frames · burst "+NativeAudio.burstFrames()+" · growths "+bufferGrowths+(bufferNotice.isEmpty()?"":" · "+bufferNotice)+
+            "\nCallback mean "+(NativeAudio.meanLoad()/10.0)+"% / peak "+(NativeAudio.peakLoad()/10.0)+"% | misses "+NativeAudio.deadlineMisses()+" | "+modelState+
             "\n"+(b>0?String.format(java.util.Locale.US,"Clock %.1f BPM",b/1000.0):"Clock unlocked")+
             (NativeAudio.running()?" / running":" / stopped")+" | "+(buf>=0?String.format(java.util.Locale.US,"output queue %.1f ms",buf/1000.0):"output queue unavailable")+t;
     }
