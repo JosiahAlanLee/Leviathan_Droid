@@ -10,15 +10,19 @@ public final class MainActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private SynthService synth;
     private boolean bound=false;
-    private TextView status,midiStatus;
+    private TextView status,midiStatus,performanceStatus;
+    private final TextView[] partLabels=new TextView[4];
+    private final TextView[][] ccLabels=new TextView[4][4];
+    private static final String[] CC_NAMES={"Alpha","Beta","Beat tremolo","Level"};
+    private int displayedBank=0;
     private final Button[] engines=new Button[4];
     private final SeekBar[][] sliders=new SeekBar[4][4];
     private final boolean[][] touching=new boolean[4][4];
     private final boolean[] audition=new boolean[4];
     private final String[] names=Program.ENGINES;
-    private static final int OPEN_FRAMES=77,OPEN_MODEL=78;
+    private static final int OPEN_FRAMES=77,OPEN_MODEL=78,OPEN_PATCH=79,SAVE_PATCH=80;
     private final ServiceConnection conn=new ServiceConnection(){
-        public void onServiceConnected(ComponentName name,IBinder b){synth=((SynthService.LocalBinder)b).get();applyFrames();applyModel();refresh();}
+        public void onServiceConnected(ComponentName name,IBinder b){synth=((SynthService.LocalBinder)b).get();applyFrames();applyModel();applyPatch();refresh();}
         public void onServiceDisconnected(ComponentName name){synth=null;}
     };
     private final Runnable poll=new Runnable(){public void run(){refresh();ui.postDelayed(this,200);}};
@@ -37,6 +41,8 @@ public final class MainActivity extends Activity {
         TextView title=new TextView(this);title.setText("LEVIATHAN / DROID");title.setTextSize(26);root.addView(title);
         status=new TextView(this);root.addView(status);
         midiStatus=new TextView(this);root.addView(midiStatus);
+        performanceStatus=new TextView(this);root.addView(performanceStatus);
+        if(saved!=null){pendingPatch=saved.getByteArray("pendingPatch");exportPatch=saved.getByteArray("exportPatch");displayedBank=saved.getInt("bank",0);}
         button(root,"Start instrument",()->startForegroundService(new Intent(this,SynthService.class).setAction(SynthService.START)));
         button(root,"Stop instrument",()->startService(new Intent(this,SynthService.class).setAction(SynthService.STOP)));
         button(root,"Panic",()->{if(synth!=null)synth.panic();});
@@ -63,10 +69,30 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("Load",(dd,w)->{if(synth!=null){synth.loadCoupledPreset(i);refresh();}})
                     .setNegativeButton("Cancel",null).show()).show();
         });
+        button(root,"Performance banks (64 slots)",()->{if(synth!=null)bankDialog();});
+        button(root,"MIDI bank control",()->{
+            if(synth==null)return;
+            boolean next=!synth.remoteBank();
+            new android.app.AlertDialog.Builder(this).setMessage(next?"Reserve MIDI channel 16 for bank/slot recall? This clears notes.":"Disable channel 16 bank control? This clears notes.")
+                .setPositiveButton(next?"Enable":"Disable",(d,w)->{if(synth!=null)synth.setRemoteBank(next);}).setNegativeButton("Cancel",null).show();
+        });
+        button(root,"Import performance (.ldp)",()->{
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(i,OPEN_PATCH);
+        });
+        button(root,"Export current performance (.ldp)",()->{
+            if(synth==null)return;
+            try{
+                exportPatch=synth.exportPerformance();
+                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_TITLE,"leviathan-performance.ldp");
+                startActivityForResult(i,SAVE_PATCH);
+            }catch(java.io.IOException e){toast(e.getMessage());}
+        });
         button(root,"Save performance",()->{if(synth!=null){synth.save();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();}});
         for(int ch=0;ch<4;ch++){
             final int c=ch;
-            TextView label=new TextView(this);label.setText("PART "+(ch+1)+" / MIDI CH "+(ch+1));label.setTextSize(18);root.addView(label);
+            TextView label=new TextView(this);partLabels[ch]=label;label.setText("PART "+(ch+1)+" / MIDI CH "+(ch+1));label.setTextSize(18);root.addView(label);
             Button select=new Button(this);engines[ch]=select;
             select.setText(names[ch]);
             select.setOnClickListener(v->{
@@ -76,6 +102,7 @@ public final class MainActivity extends Activity {
             });root.addView(select);
             button(root,"Program / macro matrix",()->{if(synth!=null)programDialog(c);});
             button(root,"Coupling / registers",()->{if(synth!=null)couplingDialog(c);});
+            button(root,"MIDI channel / learn",()->{if(synth!=null)midiDialog(c);});
             slider(root,ch,0,"Alpha / CC16");slider(root,ch,1,"Beta / CC17");
             slider(root,ch,2,"Beat tremolo / CC18");slider(root,ch,3,"Level / CC7");
             Button test=new Button(this);test.setText("Hold to audition");
@@ -87,6 +114,52 @@ public final class MainActivity extends Activity {
             });root.addView(test);
         }
     }
+    private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    private void bankDialog(){
+        if(synth==null)return;
+        String[] banks={"Bank 1","Bank 2","Bank 3","Bank 4"};
+        new android.app.AlertDialog.Builder(this).setTitle("Performance bank")
+            .setSingleChoiceItems(banks,displayedBank,(d,i)->{displayedBank=i;d.dismiss();slotDialog(i);})
+            .setNegativeButton("Close",null).show();
+    }
+    private void slotDialog(int bank){
+        if(synth==null)return;
+        String[] labels=new String[PerformanceFile.SLOTS];
+        for(int i=0;i<labels.length;i++)labels[i]=String.format(java.util.Locale.US,"%02d — %s",i+1,synth.occupied(bank,i)?"Stored":"Empty");
+        new android.app.AlertDialog.Builder(this).setTitle("Bank "+(bank+1)).setItems(labels,(d,slot)->{
+            if(synth==null)return;
+            boolean exists=synth.occupied(bank,slot);
+            new android.app.AlertDialog.Builder(this).setTitle("Slot "+(slot+1))
+                .setItems(exists?new String[]{"Recall","Overwrite with current"}:new String[]{"Store current"},(a,action)->{
+                    if(exists&&action==0){
+                        new android.app.AlertDialog.Builder(this).setMessage("Recall performance? Current unsaved changes and held notes will be lost.")
+                            .setPositiveButton("Recall",(z,w)->{if(synth!=null)try{synth.loadSlot(bank,slot);refresh();}catch(java.io.IOException e){toast(e.getMessage());}})
+                            .setNegativeButton("Cancel",null).show();
+                    }else{
+                        new android.app.AlertDialog.Builder(this).setMessage(exists?"Overwrite stored slot?":"Store the current performance?")
+                            .setPositiveButton("Store",(z,w)->{if(synth!=null)try{synth.storeSlot(bank,slot);refresh();}catch(java.io.IOException e){toast(e.getMessage());}})
+                            .setNegativeButton("Cancel",null).show();
+                    }
+                }).show();
+        }).setNegativeButton("Back",(d,w)->bankDialog()).show();
+    }
+    private void midiDialog(int c){
+        if(synth==null)return;
+        String[] options=new String[7];
+        options[0]="Input channel: "+synth.channel(c)+" (0 = off)";
+        for(int k=0;k<4;k++)options[k+1]="Learn "+CC_NAMES[k]+" (CC"+synth.mappedCC(c,k)+")";
+        options[5]="Reset default CC assignments";options[6]="Cancel MIDI learn";
+        new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" MIDI").setItems(options,(d,i)->{
+            if(synth==null)return;
+            if(i==0){
+                String[] channels=new String[17];channels[0]="Off";
+                for(int k=1;k<=16;k++)channels[k]="Channel "+k+(k==16&&synth.remoteBank()?" (reserved)":"");
+                new android.app.AlertDialog.Builder(this).setTitle("Input channel").setItems(channels,(z,ch)->{if(synth!=null){synth.setChannel(c,ch);refresh();}}).show();
+            }else if(i<=4){synth.armLearn(c,i-1);refresh();}
+            else if(i==5){synth.resetMapping(c);refresh();}
+            else{synth.cancelLearn();refresh();}
+        }).show();
+    }
     private void programDialog(int c){
         if(synth==null)return;
         int[] p=synth.part(c);
@@ -94,6 +167,7 @@ public final class MainActivity extends Activity {
         for(int k=5;k<=8;k++)programSlider(box,c,k,"Base "+Program.DEST[k-4],p[k]);
         selectProgram(box,c,9,"Source",Program.SOURCES,p[9]);
         programSlider(box,c,36,"Neural mix (0 = sine fallback)",p[36]);
+        selectProgram(box,c,37,"Tremolo period",Program.TREMOLO,p[37]);
         selectProgram(box,c,10,"Shaper",Program.SHAPES,p[10]);
         selectProgram(box,c,11,"Filter",Program.FILTERS,p[11]);
         selectProgram(box,c,12,"Table"+(synth.hasUserFrames()?" (user loaded)":" (user empty)"),Program.TABLES,p[12]);
@@ -144,10 +218,27 @@ public final class MainActivity extends Activity {
         });box.addView(b);
     }
     private short[] pendingFrames;
-    private byte[] pendingModel;
+    private byte[] pendingModel,pendingPatch,exportPatch;
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putByteArray("pendingPatch",pendingPatch);b.putByteArray("exportPatch",exportPatch);b.putInt("bank",displayedBank);}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null){if(request==SAVE_PATCH)exportPatch=null;return;}
+        if(request==SAVE_PATCH){
+            byte[] raw=exportPatch;exportPatch=null;
+            if(raw==null){toast("Export snapshot lost; retry");return;}
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
+                if(out==null)throw new java.io.IOException("Cannot open destination");
+                out.write(raw);toast("Performance exported");
+            }catch(java.io.IOException e){toast(e.getMessage());}
+            return;
+        }
+        if(request==OPEN_PATCH){
+            try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+                if(in==null)throw new java.io.IOException("Cannot open performance");
+                pendingPatch=PerformanceFile.read(in);applyPatch();
+            }catch(java.io.IOException e){toast(e.getMessage());}
+            return;
+        }
         if(request==OPEN_MODEL){
             try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
                 if(in==null)throw new java.io.IOException("Cannot open model");
@@ -160,6 +251,13 @@ public final class MainActivity extends Activity {
             if(in==null)throw new java.io.IOException("Cannot open file");
             pendingFrames=FrameWav.read(in);applyFrames();
         }catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
+    }
+    private void applyPatch(){
+        if(synth==null||pendingPatch==null)return;
+        byte[] raw=pendingPatch;pendingPatch=null;
+        new android.app.AlertDialog.Builder(this).setMessage("Import performance? Replaces current patch and clears notes. User ROM/model files and MIDI mappings remain unchanged.")
+            .setPositiveButton("Import",(d,w)->{if(synth!=null)try{synth.importPerformance(raw);refresh();}catch(java.io.IOException e){toast(e.getMessage());}})
+            .setNegativeButton("Cancel",null).show();
     }
     private void applyModel(){
         if(synth==null||pendingModel==null)return;
@@ -176,16 +274,18 @@ public final class MainActivity extends Activity {
     private void release(int c){if(audition[c]){audition[c]=false;if(synth!=null)synth.send(0x80|c,48+c*5,0);}}
     private void refresh(){
         if(synth==null){status.setText("Service connecting");return;}
-        status.setText(synth.status());midiStatus.setText(synth.midiStatus());
+        status.setText(synth.status());midiStatus.setText(synth.midiStatus());performanceStatus.setText(synth.routingStatus());
         for(int c=0;c<4;c++){
             int[] p=synth.part(c);
             engines[c].setText(names[p[0]]);
+            int ch=synth.channel(c);partLabels[c].setText("PART "+(c+1)+" / "+(ch==0?"MIDI off":ch==16&&synth.remoteBank()?"MIDI reserved":"MIDI CH "+ch));
+            for(int k=0;k<4;k++)ccLabels[c][k].setText(CC_NAMES[k]+" / CC"+synth.mappedCC(c,k));
             for(int k=0;k<4;k++)if(!touching[c][k])sliders[c][k].setProgress(p[k+1]);
         }
     }
     private void button(LinearLayout root,String label,Runnable r){Button b=new Button(this);b.setText(label);b.setOnClickListener(v->r.run());root.addView(b);}
     private void slider(LinearLayout root,int c,int k,String name){
-        TextView l=new TextView(this);l.setText(name);root.addView(l);
+        TextView l=new TextView(this);ccLabels[c][k]=l;l.setText(name);root.addView(l);
         SeekBar bar=new SeekBar(this);bar.setMax(127);sliders[c][k]=bar;
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int val,boolean user){if(user&&synth!=null)synth.edit(c,k+1,val);}

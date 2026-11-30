@@ -16,7 +16,7 @@ struct Event { int status, a, b; };
 struct Part {
     float alpha=.25f, beta=.35f, a=.25f,b=.35f, gain=.7f, bend=0;
     int engine=0;
-    float syncDepth=0,sync=0;
+    float syncDepth=0,sync=0,dividedGain=1;
     Program program;
     std::array<float,4> target{32/127.f,45/127.f,64/127.f,64/127.f},value{.25f,.35f,64/127.f,64/127.f};
     float g=0,k=1;
@@ -105,6 +105,11 @@ public:
             float l=0,r=0;
             clockGain+=(clock.advance(1.0/sr)-clockGain)*smooth;
             for(auto &p:parts){p.a+=(p.alpha-p.a)*smooth;p.b+=(p.beta-p.b)*smooth;p.sync+=(p.syncDepth-p.sync)*smooth;for(int j=0;j<4;j++)p.value[j]+=(p.target[j]-p.value[j])*smooth;}
+            for(auto &p:parts){
+                float goal=p.program.v[37]==2?clockGain:clock.tremolo(p.program.v[37]);
+                if(p.program.v[37]==2)p.dividedGain=goal;
+                else p.dividedGain+=(goal-p.dividedGain)*smooth;
+            }
             auto mods=coupling.begin(parts,sr,smooth,float(clock.beatPhase()),clock.active());
             PartSignals sum{};
             const unsigned tick=controlTick++;
@@ -184,7 +189,7 @@ public:
                     }
                     y=v.graph.process(source,aux,p.program.v[10],p.program.v[11],b,p.g,p.k,dcCoef);break;
                 }}
-                y*=v.env*v.vel*p.gain*.10f*(1-p.sync*(1-clockGain))*(1+.5f*m[5]);
+                y*=v.env*v.vel*p.gain*.10f*(1-p.sync*(1-p.dividedGain))*(1+.5f*m[5]);
                 if(!std::isfinite(y)){v=Voice{};continue;}
                 y+=v.stolen;v.stolen*=stealDecay;v.previous=y;
                 float pan=.2f+.2f*v.part;
