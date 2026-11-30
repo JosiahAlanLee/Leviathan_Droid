@@ -16,6 +16,9 @@ public final class SynthService extends Service {
     private final Object state=new Object();
     private final int[][] params=new int[4][Program.COUNT]; // engine, alpha, beta, sync depth, gain
     private final int[] bends={8192,8192,8192,8192};
+    private Evolution.Session evolution;
+    private int[] evolutionBends;
+    private String evolutionOriginalStatus;
     private final MidiRouting routing=new MidiRouting();
     private boolean remoteBank=false,recallPending=false;
     private int remoteBankIndex=0,recallSerial=0;
@@ -373,12 +376,86 @@ public final class SynthService extends Service {
             else {params[ch][k]=value;NativeAudio.send(0x100|ch,k,value,0);}
         }
     }
+    public boolean evolving(){synchronized(state){return evolution!=null;}}
+    public String evolutionStatus(){
+        synchronized(state){
+            if(evolution==null)return "Evolution inactive";
+            return "Evolution G"+evolution.generation()+" · seed "+evolution.seed+" · "+evolution.label();
+        }
+    }
+    public void beginEvolution(long seed,int profile,int mask){
+        synchronized(state){
+            if(evolution!=null)return;
+            // Persist the pre-session baseline before allowing any preview.
+            save();evolution=new Evolution.Session(params,seed,profile,mask);
+            evolutionBends=bends.clone();evolutionOriginalStatus=performanceStatus;
+        }
+    }
+    public String[] evolutionChildren(){
+        synchronized(state){
+            if(evolution==null)return new String[0];
+            String[] labels=new String[Evolution.CHILDREN];
+            int[][] parent=evolution.parent();
+            for(int i=0;i<labels.length;i++){
+                int[][] child=evolution.candidate(i);
+                labels[i]="Child "+(i+1)+" — "+Evolution.differences(parent,child)+" changed controls";
+            }
+            return labels;
+        }
+    }
+    // All previews use the existing reliable stream-reopen boundary. This
+    // preserves external transport via the native journal, but not audio memory.
+    private void auditionEvolutionLocked(int[][] next,int[] bend){
+        cancelRecallLocked();learnPart=-1;learnStatus="";
+        closeAudio();
+        for(int c=0;c<4;c++){System.arraycopy(next[c],0,params[c],0,Program.COUNT);bends[c]=bend[c];}
+        retryAt=0;openAudio();
+    }
+    public void previewEvolution(int child,int morph){
+        synchronized(state){
+            if(evolution==null)return;
+            if(child<0)evolution.parentPreview();
+            else if(morph==100)evolution.preview(child);
+            else evolution.morphPreview(child,morph);
+            auditionEvolutionLocked(evolution.audition(),evolutionBends);
+        }
+    }
+    public void breedEvolution(int a,int b){
+        synchronized(state){
+            if(evolution==null)return;
+            evolution.breedPreview(a,b);auditionEvolutionLocked(evolution.audition(),evolutionBends);
+        }
+    }
+    public void nextEvolution(boolean promote){
+        synchronized(state){
+            if(evolution==null)return;
+            if(promote)evolution.promote();else evolution.reroll();
+            auditionEvolutionLocked(evolution.parent(),evolutionBends);
+        }
+    }
+    public void finishEvolution(boolean accept){
+        synchronized(state){
+            if(evolution==null)return;
+            int[][] next=accept?evolution.audition():evolution.original();
+            int[] bend=evolutionBends;
+            String label=accept?"Accepted G"+evolution.generation()+" / "+evolution.label():evolutionOriginalStatus;
+            evolution=null;evolutionBends=null;evolutionOriginalStatus=null;
+            auditionEvolutionLocked(next,bend);performanceStatus=label;save();
+        }
+    }
+    // A confirmed external/UI recall supersedes the temporary audition.
+    private void abandonEvolutionLocked(){
+        if(evolution==null)return;
+        int[][] original=evolution.original();
+        for(int c=0;c<4;c++){System.arraycopy(original[c],0,params[c],0,Program.COUNT);bends[c]=evolutionBends[c];}
+        evolution=null;evolutionBends=null;performanceStatus=evolutionOriginalStatus;evolutionOriginalStatus=null;
+    }
     public void loadCoupledPreset(int preset){
         if(preset<0||preset>=CoupledPresets.NAMES.length)return;
         // Deliberate stop/reopen: a complete performance must never mix with
         // queued old notes or partially applied feedback settings.
         synchronized(state){
-            closeAudio();
+            abandonEvolutionLocked();closeAudio();
             int[][] next=CoupledPresets.build(preset,params);
             for(int c=0;c<4;c++){
                 System.arraycopy(next[c],0,params[c],0,Program.COUNT);
@@ -389,11 +466,12 @@ public final class SynthService extends Service {
         }
     }
     public byte[] exportPerformance()throws IOException{
-        synchronized(state){return PerformanceFile.encode(params);}
+        synchronized(state){if(evolution!=null)throw new IOException("Accept or cancel the evolution audition first");return PerformanceFile.encode(params);}
     }
     public boolean occupied(int bank,int slot){return prefs.contains(PerformanceFile.key(bank,slot));}
     public void storeSlot(int bank,int slot)throws IOException{
         synchronized(state){
+            if(evolution!=null)throw new IOException("Accept or cancel the evolution audition first");
             String key=PerformanceFile.key(bank,slot);
             String data=android.util.Base64.encodeToString(PerformanceFile.encode(params),android.util.Base64.NO_WRAP);
             if(!prefs.edit().putString(key,data).commit())throw new IOException("Could not persist slot");
@@ -418,14 +496,18 @@ public final class SynthService extends Service {
     private void applyPerformance(int[][] next){
         // Called only on main. Stop/reopen avoids partial patch application and
         // leaves no outstanding note or timestamped event from the previous patch.
-        cancelRecallLocked();learnPart=-1;learnStatus="";
+        abandonEvolutionLocked();cancelRecallLocked();learnPart=-1;learnStatus="";
         closeAudio();
         for(int c=0;c<4;c++){System.arraycopy(next[c],0,params[c],0,Program.COUNT);bends[c]=8192;}
         save();retryAt=0;openAudio();
     }
     public void save(){
         SharedPreferences.Editor ed=prefs.edit();
-        synchronized(state){for(int c=0;c<4;c++)for(int k=0;k<Program.COUNT;k++)ed.putInt("p"+c+"_"+k,params[c][k]);}
+        synchronized(state){
+            // Lifecycle saves must never commit a temporary audition.
+            int[][] saved=evolution==null?params:evolution.original();
+            for(int c=0;c<4;c++)for(int k=0;k<Program.COUNT;k++)ed.putInt("p"+c+"_"+k,saved[c][k]);
+        }
         ed.putInt("schema",Program.SCHEMA).apply();
     }
     public void importFrames(short[] samples)throws IOException{
