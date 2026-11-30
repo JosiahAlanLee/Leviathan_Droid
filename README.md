@@ -1,4 +1,4 @@
-# Leviathan Droid — Wave 3
+# Leviathan Droid — Wave 4
 
 Four-part external-MIDI synthesizer for stock Android and Zaquencer. This is an instrument-runtime prototype; see hardware acceptance before live use. No tracker, network or root.
 
@@ -8,7 +8,10 @@ Hold each part's audition button to test without MIDI. For Zaquencer, set tracks
 
 See docs/WAVE3.md for the program editor, macro matrix, user frame WAV format and acceptance checks.
 
+Wave 4: see docs/WAVE4.md for cross-part feedback, byte registers, deterministic generators and coupled performances. Coupling is off by default.
+
 Host smoke tests:
+- c++ -std=c++17 -O2 tests/coupling_test.cpp -o /tmp/ld-coupling && /tmp/ld-coupling
 - c++ -std=c++17 -O2 tests/program_test.cpp -o /tmp/ld-program && /tmp/ld-program
 - c++ -std=c++17 -O2 tests/runtime_test.cpp -o /tmp/ld-runtime && /tmp/ld-runtime
 - c++ -std=c++17 -O2 tests/synth_test.cpp -o /tmp/ld-test && /tmp/ld-test

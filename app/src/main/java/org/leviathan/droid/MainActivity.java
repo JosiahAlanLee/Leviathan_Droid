@@ -46,6 +46,14 @@ public final class MainActivity extends Activity {
             Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(intent,OPEN_FRAMES);
         });
+        button(root,"Coupled performances",()->{
+            if(synth==null)return;
+            new android.app.AlertDialog.Builder(this).setTitle("Load performance (clears notes)")
+                .setItems(CoupledPresets.NAMES,(d,i)->new android.app.AlertDialog.Builder(this)
+                    .setMessage("Replace "+(i==3?"coupling routes":"the current performance")+"? Running audio will restart.")
+                    .setPositiveButton("Load",(dd,w)->{if(synth!=null){synth.loadCoupledPreset(i);refresh();}})
+                    .setNegativeButton("Cancel",null).show()).show();
+        });
         button(root,"Save performance",()->{if(synth!=null){synth.save();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();}});
         for(int ch=0;ch<4;ch++){
             final int c=ch;
@@ -58,6 +66,7 @@ public final class MainActivity extends Activity {
                     .setItems(names,(dialog,pos)->{if(synth!=null){synth.edit(c,0,pos);synth.save();refresh();}}).show();
             });root.addView(select);
             button(root,"Program / macro matrix",()->{if(synth!=null)programDialog(c);});
+            button(root,"Coupling / registers",()->{if(synth!=null)couplingDialog(c);});
             slider(root,ch,0,"Alpha / CC16");slider(root,ch,1,"Beta / CC17");
             slider(root,ch,2,"Beat tremolo / CC18");slider(root,ch,3,"Level / CC7");
             Button test=new Button(this);test.setText("Hold to audition");
@@ -84,6 +93,26 @@ public final class MainActivity extends Activity {
             programSlider(box,c,k+1,"Start value",p[k+1]);programSlider(box,c,k+2,"End value",p[k+2]);
         }
         new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" program")
+            .setView(scroll).setPositiveButton("Save",(d,w)->{if(synth!=null)synth.save();})
+            .setNegativeButton("Close",null).show();
+    }
+    private void couplingDialog(int c){
+        if(synth==null)return;
+        int[] p=synth.part(c);
+        ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(24,16,24,16);scroll.addView(box);
+        TextView info=new TextView(this);info.setText("Two bipolar routes. Depth 64 = zero; 0 = negative; 127 = positive. Audio taps have 64-sample delay.");box.addView(info);
+        for(int r=0;r<2;r++){
+            int k=25+3*r;
+            selectProgram(box,c,k,"Route "+(r+1)+" source",Program.MOD_SOURCE,p[k]);
+            selectProgram(box,c,k+1,"Destination",Program.MOD_DEST,p[k+1]);
+            programSlider(box,c,k+2,"Bipolar depth",p[k+2]);
+        }
+        selectProgram(box,c,32,"Dynamics clock",Program.CLOCK,p[32]);
+        programSlider(box,c,31,"Internal rate / chaos",p[31]);
+        selectProgram(box,c,33,"Register mode",Program.REGISTER,p[33]);
+        selectProgram(box,c,35,"Register input",Program.REGISTER_INPUT,p[35]);
+        programSlider(box,c,34,"Deterministic seed",p[34]);
+        new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" coupling")
             .setView(scroll).setPositiveButton("Save",(d,w)->{if(synth!=null)synth.save();})
             .setNegativeButton("Close",null).show();
     }
