@@ -266,6 +266,21 @@ public final class SynthService extends Service {
             else {params[ch][k]=value;NativeAudio.send(0x100|ch,k,value,0);}
         }
     }
+    public void loadCoupledPreset(int preset){
+        if(preset<0||preset>=CoupledPresets.NAMES.length)return;
+        // Deliberate stop/reopen: a complete performance must never mix with
+        // queued old notes or partially applied feedback settings.
+        synchronized(state){
+            closeAudio();
+            int[][] next=CoupledPresets.build(preset,params);
+            for(int c=0;c<4;c++){
+                System.arraycopy(next[c],0,params[c],0,Program.COUNT);
+                if(preset!=3)bends[c]=8192;
+            }
+            save();
+            retryAt=0;openAudio();
+        }
+    }
     public void save(){
         SharedPreferences.Editor ed=prefs.edit();
         synchronized(state){for(int c=0;c<4;c++)for(int k=0;k<Program.COUNT;k++)ed.putInt("p"+c+"_"+k,params[c][k]);}
