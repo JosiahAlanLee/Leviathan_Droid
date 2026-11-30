@@ -73,6 +73,28 @@ int main(){
     while(clocks.popUntil(limit,e))assert(clockPending.push(e));
     notePending.clear();
     assert(clockPending.pop().event.status==0xfc);assert(clockPending.pop().event.status==0xfb);
+    // End-to-end rendered gain regression, not just running/BPM flags.
+    // Compare restored-clock tremolo against a matched dry reference.
+    auto wet=std::make_unique<Synth>(),dry=std::make_unique<Synth>();
+    auto active=journal.producerSnapshot();
+    wet->restoreClock(active,time);dry->restoreClock(active,time);
+    wet->event({0xb0,18,127});
+    wet->event({0x90,57,100});dry->event({0x90,57,100});
+    std::vector<float> w(2000),d(2000);
+    double minRatio=1,maxRatio=0;
+    for(int i=0;i<96;i++){
+        time+=pulse;
+        wet->timedEvent({0xf8,0,0},time);dry->timedEvent({0xf8,0,0},time);
+        wet->render(w.data(),1000);dry->render(d.data(),1000);
+        if(i>=48){
+            double a=0,b=0;
+            for(size_t k=0;k<w.size();k++){a+=double(w[k])*w[k];b+=double(d[k])*d[k];}
+            double ratio=std::sqrt(a/b);
+            minRatio=std::min(minRatio,ratio);maxRatio=std::max(maxRatio,ratio);
+        }
+    }
+    assert(minRatio<.08&&maxRatio>.85);
+    std::cout<<"Restored audio tremolo RMS ratio "<<minRatio<<" / "<<maxRatio<<"\n";
     // Published recovery snapshot: explicit Reset wins, and is distinct from flush.
     journal.record(0xff,0,0,time,++seq);
     ClockSnapshot snap;uint64_t serial=0;assert(journal.trySnapshot(snap,serial)&&serial==seq);
