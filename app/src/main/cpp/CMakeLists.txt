@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(leviathan LANGUAGES CXX)
+add_library(leviathan SHARED audio.cpp)
+target_compile_features(leviathan PRIVATE cxx_std_17)
+target_compile_options(leviathan PRIVATE -Wall -Wextra)
+target_link_libraries(leviathan PRIVATE aaudio)
