@@ -14,7 +14,7 @@ public final class SynthService extends Service {
     private static final String CHANNEL="synth";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Object state=new Object();
-    private final int[][] params=new int[4][5]; // engine, alpha, beta, sync depth, gain
+    private final int[][] params=new int[4][Program.COUNT]; // engine, alpha, beta, sync depth, gain
     private final int[] bends={8192,8192,8192,8192};
     private final IBinder binder=new LocalBinder();
     private MidiManager midi;
@@ -30,6 +30,8 @@ public final class SynthService extends Service {
     private String preferredMidi="",preferredRoute="";
     private long retryAt=0,midiRetryAt=0;
     private long packetTime=0;
+    private short[] userFrames;
+    private static final String FRAME_FILE="user-frames.pcm";
     private String audioState="Stopped",midiState="No MIDI source";
     private final Runnable poll=new Runnable(){
         public void run(){
@@ -54,14 +56,17 @@ public final class SynthService extends Service {
         // Migrate existing engine/macro settings once; never overwrite Wave 2.
         SharedPreferences legacy=getSharedPreferences("MainActivity",MODE_PRIVATE);
         for(int c=0;c<4;c++){
-            int[] defaults={legacy.getInt("engine"+c,c),legacy.getInt("macro"+c+"_0",32),
-                legacy.getInt("macro"+c+"_1",45),0,89};
-            for(int k=0;k<5;k++){
-                int value=prefs.getInt("p"+c+"_"+k,defaults[k]);
-                params[c][k]=Math.max(0,Math.min(k==0?3:127,value));
-            }
+            int[] defaults=Program.DEFAULT.clone();defaults[0]=legacy.getInt("engine"+c,c);
+            defaults[1]=legacy.getInt("macro"+c+"_0",32);defaults[2]=legacy.getInt("macro"+c+"_1",45);
+            for(int k=0;k<Program.COUNT;k++)params[c][k]=Program.limit(k,prefs.getInt("p"+c+"_"+k,defaults[k]));
         }
         save();
+        android.util.AtomicFile frameFile=new android.util.AtomicFile(new java.io.File(getFilesDir(),FRAME_FILE));
+        try(java.io.DataInputStream in=new java.io.DataInputStream(frameFile.openRead())){
+            short[] samples=new short[FrameWav.COUNT];
+            for(int j=0;j<samples.length;j++)samples[j]=in.readShort();
+            if(in.read()==-1)userFrames=samples;
+        }catch(IOException ignored){}
         preferredMidi=prefs.getString("midi","");
         preferredPort=prefs.getInt("port",0);
         preferredRoute=prefs.getString("route","");
@@ -128,12 +133,14 @@ public final class SynthService extends Service {
         int target=routeId();
         if(target<0){audioState="Waiting for selected audio output";retryAt=SystemClock.elapsedRealtime()+1000;return;}
         synchronized(state){
+            NativeAudio.setUserFrames(userFrames);
             int r=NativeAudio.start(target);
             if(r<=0){rate=0;audioState="Audio open failed ("+r+"); retrying";retryAt=SystemClock.elapsedRealtime()+1500;return;}
             rate=r;
             for(int c=0;c<4;c++){
                 NativeAudio.send(0xc0|c,params[c][0],0,0);
                 for(int k=1;k<5;k++)NativeAudio.send(0xb0|c,cc(k),params[c][k],0);
+                for(int k=5;k<Program.COUNT;k++)NativeAudio.send(0x100|c,k,params[c][k],0);
                 NativeAudio.send(0xe0|c,bends[c]&127,bends[c]>>7,0);
             }
         }
@@ -237,7 +244,7 @@ public final class SynthService extends Service {
     private void dispatchLocked(int s,int a,int b,long time){
         int ch=s&15,op=s&240;
         if(s<240&&ch<4){
-            if(op==192)params[ch][0]=a%4;
+            if(op==192)params[ch][0]=a%Program.ENGINES.length;
             if(op==176){
                 for(int k=1;k<5;k++)if(a==cc(k))params[ch][k]=b;
                 if(a==121){params[ch][1]=32;params[ch][2]=44;params[ch][3]=0;params[ch][4]=89;bends[ch]=8192;}
@@ -252,14 +259,30 @@ public final class SynthService extends Service {
     public int[] part(int ch){synchronized(state){return params[ch].clone();}}
     public void edit(int ch,int k,int value){
         synchronized(state){
-            if(k==0)dispatchLocked(192|ch,value,0,0);else dispatchLocked(176|ch,cc(k),value,0);
+            if(k<0||k>=Program.COUNT)return;
+            value=Program.limit(k,value);
+            if(k==0)dispatchLocked(192|ch,value,0,0);
+            else if(k<5)dispatchLocked(176|ch,cc(k),value,0);
+            else {params[ch][k]=value;NativeAudio.send(0x100|ch,k,value,0);}
         }
     }
     public void save(){
         SharedPreferences.Editor ed=prefs.edit();
-        synchronized(state){for(int c=0;c<4;c++)for(int k=0;k<5;k++)ed.putInt("p"+c+"_"+k,params[c][k]);}
-        ed.apply();
+        synchronized(state){for(int c=0;c<4;c++)for(int k=0;k<Program.COUNT;k++)ed.putInt("p"+c+"_"+k,params[c][k]);}
+        ed.putInt("schema",Program.SCHEMA).apply();
     }
+    public void importFrames(short[] samples)throws IOException{
+        if(samples.length!=FrameWav.COUNT)throw new IOException("Invalid frame count");
+        android.util.AtomicFile file=new android.util.AtomicFile(new java.io.File(getFilesDir(),FRAME_FILE));
+        java.io.FileOutputStream raw=file.startWrite();
+        try{
+            java.io.DataOutputStream out=new java.io.DataOutputStream(raw);
+            for(short x:samples)out.writeShort(x);
+            out.flush();file.finishWrite(raw);
+        }catch(IOException e){file.failWrite(raw);throw e;}
+        closeAudio();userFrames=samples.clone();retryAt=0;openAudio();
+    }
+    public boolean hasUserFrames(){return userFrames!=null;}
     public String status(){
         if(rate==0)return audioState;
         int b=NativeAudio.bpm(),buf=NativeAudio.bufferMicros();

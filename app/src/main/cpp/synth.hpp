@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include "clock.hpp"
+#include "program.hpp"
 
 namespace ld {
 constexpr float tau = 6.283185307179586f;
@@ -14,12 +15,19 @@ struct Part {
     float alpha=.25f, beta=.35f, a=.25f,b=.35f, gain=.7f, bend=0;
     int engine=0;
     float syncDepth=0,sync=0;
+    Program program;
+    std::array<float,4> target{32/127.f,45/127.f,64/127.f,64/127.f},value{.25f,.35f,64/127.f,64/127.f};
+    float g=0,k=1;
+    void update(){target=program.target();}
 };
 struct Voice {
     bool active=false, gate=false;
     int note=0, part=0;
     uint64_t age=0;
     float phase=0, mod=0, aux=0, env=0, vel=0, freq=0, last=0;
+    float stolen=0,previous=0;
+    int engine=0;
+    GraphState graph;
 };
 class Synth {
     std::array<Voice,32> voices{};
@@ -27,10 +35,12 @@ class Synth {
     uint64_t age=0;
     float sr=48000;
     MidiClock clock;
+    WaveRom rom;
+    unsigned controlTick=0;
     float clockGain=1;
 public:
-    explicit Synth(float rate=48000):sr(rate) {
-        for(int i=0;i<4;i++) parts[i].engine=i;
+    explicit Synth(float rate=48000,const UserFrames* user=nullptr):sr(rate),rom(user) {
+        for(int i=0;i<4;i++){parts[i].engine=i;parts[i].program.set(0,i);}
     }
     void panic(){for(auto &v:voices)v=Voice{};}
     void resetClock(){clock.reset();}
@@ -39,6 +49,7 @@ public:
     void timedEvent(Event e,int64_t ns){clock.message(e.status,e.a,e.b,ns);event(e);}
     void event(Event e) {
         if(e.status==0xfc || e.status==0xff){panic();return;}
+        if(e.status>=0x100&&e.status<=0x103){auto &p=parts[e.status&3];p.program.set(e.a,e.b);p.update();return;}
         if(e.status>=0xf0)return;
         int ch=e.status&15, op=e.status&0xf0;
         if(ch>=4 || e.a<0 || e.a>127 || e.b<0 || e.b>127) return;
@@ -54,7 +65,9 @@ public:
                     if((v->gate && !w.gate) || (v->gate==w.gate && w.age<v->age))v=&w;
                 }
             }
+            float tail=v->active?v->previous:0;
             *v=Voice{};v->active=v->gate=true;v->part=ch;v->note=e.a;v->age=++age;
+            v->stolen=tail;v->engine=p.engine;
             v->vel=e.b/127.f;v->freq=440.f*std::pow(2.f,(e.a-69)/12.f);
         }else if(op==0x80 || (op==0x90 && e.b==0)){
             // Release oldest held instance of this note, supporting repeated note-ons.
@@ -62,28 +75,33 @@ public:
             for(auto &w:voices) if(w.active&&w.gate&&w.part==ch&&w.note==e.a&&(!v||w.age<v->age))v=&w;
             if(v)v->gate=false;
         }else if(op==0xb0){
-            if(e.a==16)p.alpha=e.b/127.f;
-            if(e.a==17)p.beta=e.b/127.f;
+            if(e.a==16){p.alpha=e.b/127.f;p.program.set(1,e.b);p.update();}
+            if(e.a==17){p.beta=e.b/127.f;p.program.set(2,e.b);p.update();}
             if(e.a==7)p.gain=e.b/127.f;
             if(e.a==18)p.syncDepth=e.b/127.f;
             if(e.a==120 || e.a==123) for(auto &v:voices) if(v.part==ch){if(e.a==120)v=Voice{};else v.gate=false;}
-            if(e.a==121){p.alpha=.25f;p.beta=.35f;p.gain=.7f;p.bend=0;p.syncDepth=0;}
+            if(e.a==121){p.alpha=.25f;p.beta=.35f;p.gain=.7f;p.bend=0;p.syncDepth=0;p.program.set(1,32);p.program.set(2,44);p.update();}
         }else if(op==0xe0){
             p.bend=((e.a+128*e.b)-8192)/8192.f;
         }else if(op==0xc0){
-            p.engine=e.a%4;
+            p.engine=e.a%engineCount;p.program.set(0,p.engine);
         }
     }
     void render(float* out,int frames){
         const float smooth=1.f-std::exp(-1.f/(.012f*sr));
         const float attack=1.f-std::exp(-1.f/(.004f*sr));
         const float release=std::exp(-1.f/(.085f*sr));
+        const float stealDecay=std::exp(-1.f/(.003f*sr)),dcCoef=1-std::exp(-twopi*12/sr);
         std::array<float,4> bend{};
         for(int i=0;i<4;i++)bend[i]=std::pow(2.f,parts[i].bend/6.f);
         for(int n=0;n<frames;n++){
             float l=0,r=0;
             clockGain+=(clock.advance(1.0/sr)-clockGain)*smooth;
-            for(auto &p:parts){p.a+=(p.alpha-p.a)*smooth;p.b+=(p.beta-p.b)*smooth;p.sync+=(p.syncDepth-p.sync)*smooth;}
+            for(auto &p:parts){p.a+=(p.alpha-p.a)*smooth;p.b+=(p.beta-p.b)*smooth;p.sync+=(p.syncDepth-p.sync)*smooth;for(int j=0;j<4;j++)p.value[j]+=(p.target[j]-p.value[j])*smooth;}
+            if((controlTick++&15)==0)for(auto &p:parts){
+                float hz=std::min(sr*.40f,30.f*std::pow(600.f,p.value[0]));
+                p.g=std::tan(pi*hz/sr);p.k=2.f-1.7f*p.value[3];
+            }
             for(auto &v:voices){
                 if(!v.active)continue;
                 auto &p=parts[v.part];
@@ -92,31 +110,52 @@ public:
                 float inc=std::min(.20f,v.freq*bend[v.part]/sr);
                 v.phase=wrap(v.phase+inc);
                 float y=0;
-                switch(p.engine){
+                const float x=p.value[0],z=p.value[2],w=p.value[3],b=p.value[1];
+                switch(v.engine){
                 case 0: { // folded phase distortion
-                    float knee=.12f+.76f*p.a;
+                    float knee=.12f+.76f*x;
                     float ph=v.phase<knee?.5f*v.phase/knee:.5f+.5f*(v.phase-knee)/(1-knee);
                     float s=std::sin(tau*ph);
-                    y=std::sin(s*(1.57f+5.f*p.b));
+                    y=std::sin(s*(1.57f+5.f*b));
                     break;
                 }
                 case 1: { // two-operator FM with interpolated ratio
-                    v.mod=wrap(v.mod+std::min(.35f,inc*(1.f+5.f*p.b)));
-                    y=std::sin(tau*v.phase+(0.1f+7.f*p.a)*std::sin(tau*v.mod));
+                    v.mod=wrap(v.mod+std::min(.35f,inc*(1.f+5.f*b)));
+                    y=std::sin(tau*v.phase+(0.1f+7.f*x)*std::sin(tau*v.mod));
                     break;
                 }
                 case 2: { // inharmonic additive resonator-like bank
-                    v.mod=wrap(v.mod+std::min(.35f,inc*(2.01f+1.5f*p.a)));
-                    v.aux=wrap(v.aux+std::min(.4f,inc*(3.79f+2.f*p.b)));
+                    v.mod=wrap(v.mod+std::min(.35f,inc*(2.01f+1.5f*x)));
+                    v.aux=wrap(v.aux+std::min(.4f,inc*(3.79f+2.f*b)));
                     y=.57f*std::sin(tau*v.phase)+.28f*std::sin(tau*v.mod)+.15f*std::sin(tau*v.aux);
                     break;
                 }
-                default: { // bounded phase-feedback oscillator
-                    v.mod=wrap(v.mod+std::min(.35f,inc*(.5f+3.f*p.b)));
-                    y=std::sin(tau*v.phase+3.f*p.a*v.last+1.5f*p.b*std::sin(tau*v.mod));
+                case 3: { // bounded phase-feedback oscillator
+                    v.mod=wrap(v.mod+std::min(.35f,inc*(.5f+3.f*b)));
+                    y=std::sin(tau*v.phase+3.f*x*v.last+1.5f*b*std::sin(tau*v.mod));
                     v.last=y;break;
+                }
+                case 4:
+                    y=rom.read(p.program.v[12],x,v.phase,inc);break;
+                case 5: {
+                    float step=std::min(.45f,inc*(1+3*z));v.mod=wrap(v.mod+step);
+                    float a=rom.read(p.program.v[12],x,v.phase,inc);
+                    float q=rom.read((p.program.v[12]+1)%9,unit(x+.4f*(2*w-1)),v.mod,step);
+                    y=blend(a,q,b);break;
+                }
+                default: {
+                    float step=std::min(.45f,inc*(1+3*z));v.mod=wrap(v.mod+step);
+                    float aux=sn(v.mod),source=0;
+                    switch(p.program.v[9]){
+                    case 1:source=saw(v.phase,inc);break;
+                    case 2:source=rom.read(p.program.v[12],x,v.phase,inc);break;
+                    case 3:source=std::sin(tau*v.phase+4*x*aux);break;
+                    default:source=sn(v.phase);break;
+                    }
+                    y=v.graph.process(source,aux,p.program.v[10],p.program.v[11],b,p.g,p.k,dcCoef);break;
                 }}
                 y*=v.env*v.vel*p.gain*.10f*(1-p.sync*(1-clockGain));
+                y+=v.stolen;v.stolen*=stealDecay;v.previous=y;
                 float pan=.2f+.2f*v.part;
                 l+=y*(1-pan);r+=y*pan;
             }
