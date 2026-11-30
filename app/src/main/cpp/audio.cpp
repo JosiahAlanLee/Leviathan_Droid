@@ -9,6 +9,9 @@ AAudioStream* stream=nullptr;
 std::unique_ptr<ld::Synth> synth;
 ld::UserFrames userFrames{};
 bool userLoaded=false;
+ld::Weights customWeights{};
+bool customLoaded=false;
+std::atomic<int> peakLoad{0},deadlineMisses{0};
 constexpr unsigned cap=1024;
 std::array<ld::TimedEvent,cap> queue{};
 ld::Timeline<cap> pending;
@@ -51,6 +54,11 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
     if(cursor<frames)synth->render(out+cursor*2,frames-cursor);
     tempo.store(synth->bpmMilli(),std::memory_order_relaxed);
     transport.store(synth->clockRunning()?1:0,std::memory_order_relaxed);
+    if(frames>0){
+        const int load=int(std::min(1000000.,double(nowNs()-start)*rate/(double(frames)*1.e6)));
+        if(load>peakLoad.load(std::memory_order_relaxed))peakLoad.store(load,std::memory_order_relaxed);
+        if(load>1000)deadlineMisses.fetch_add(1,std::memory_order_relaxed);
+    }
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 void error(AAudioStream*,void*,aaudio_result_t e){fault.store(e);}
@@ -61,7 +69,7 @@ void stop(){
 }
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNIEnv*,jclass,jint device){
-    stop();fault.store(0);dropped.store(0);
+    stop();fault.store(0);dropped.store(0);peakLoad.store(0);deadlineMisses.store(0);
     AAudioStreamBuilder* b=nullptr;
     auto rc=AAudio_createStreamBuilder(&b);if(rc!=AAUDIO_OK)return rc;
     AAudioStreamBuilder_setDirection(b,AAUDIO_DIRECTION_OUTPUT);
@@ -80,7 +88,7 @@ extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNI
         stop();return AAUDIO_ERROR_INVALID_FORMAT;
     }
     if(device!=0&&AAudioStream_getDeviceId(stream)!=device){stop();return AAUDIO_ERROR_UNAVAILABLE;}
-    rate=AAudioStream_getSampleRate(stream);synth=std::make_unique<ld::Synth>(rate,userLoaded?&userFrames:nullptr);
+    rate=AAudioStream_getSampleRate(stream);synth=std::make_unique<ld::Synth>(rate,userLoaded?&userFrames:nullptr,customLoaded?&customWeights:nullptr);
     AAudioStream_setBufferSizeInFrames(stream,2*AAudioStream_getFramesPerBurst(stream));
     rc=AAudioStream_requestStart(stream);if(rc!=AAUDIO_OK){stop();return rc;}
     return rate;
@@ -120,3 +128,15 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_setUs
     if(env->ExceptionCheck())return JNI_FALSE;
     userLoaded=true;return JNI_TRUE;
 }
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_setModel(JNIEnv* env,jclass,jfloatArray model){
+    if(stream)return JNI_FALSE;
+    if(!model){customLoaded=false;return JNI_TRUE;}
+    if(env->GetArrayLength(model)!=ld::neuralWeights)return JNI_FALSE;
+    ld::Weights candidate{};
+    env->GetFloatArrayRegion(model,0,ld::neuralWeights,candidate.data());
+    if(env->ExceptionCheck()||!ld::validWeights(candidate))return JNI_FALSE;
+    customWeights=candidate;customLoaded=true;return JNI_TRUE;
+}
+extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_peakLoad(JNIEnv*,jclass){return peakLoad.load();}
+extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_deadlineMisses(JNIEnv*,jclass){return deadlineMisses.load();}

@@ -31,6 +31,9 @@ public final class SynthService extends Service {
     private long retryAt=0,midiRetryAt=0;
     private long packetTime=0;
     private short[] userFrames;
+    private float[] model;
+    private static final String MODEL_FILE="spectral.ldn";
+    private String modelState="Factory decoder";
     private static final String FRAME_FILE="user-frames.pcm";
     private String audioState="Stopped",midiState="No MIDI source";
     private final Runnable poll=new Runnable(){
@@ -67,6 +70,11 @@ public final class SynthService extends Service {
             for(int j=0;j<samples.length;j++)samples[j]=in.readShort();
             if(in.read()==-1)userFrames=samples;
         }catch(IOException ignored){}
+        android.util.AtomicFile mf=new android.util.AtomicFile(new java.io.File(getFilesDir(),MODEL_FILE));
+        try(java.io.InputStream in=mf.openRead()){
+            model=ModelFile.decode(ModelFile.read(in));modelState="Custom decoder";
+        }catch(java.io.FileNotFoundException ignored){}
+        catch(IOException e){modelState="Invalid stored model; factory fallback";}
         preferredMidi=prefs.getString("midi","");
         preferredPort=prefs.getInt("port",0);
         preferredRoute=prefs.getString("route","");
@@ -134,6 +142,7 @@ public final class SynthService extends Service {
         if(target<0){audioState="Waiting for selected audio output";retryAt=SystemClock.elapsedRealtime()+1000;return;}
         synchronized(state){
             NativeAudio.setUserFrames(userFrames);
+            if(!NativeAudio.setModel(model)){NativeAudio.setModel(null);modelState="Native validation failed; factory fallback";}
             int r=NativeAudio.start(target);
             if(r<=0){rate=0;audioState="Audio open failed ("+r+"); retrying";retryAt=SystemClock.elapsedRealtime()+1500;return;}
             rate=r;
@@ -297,12 +306,25 @@ public final class SynthService extends Service {
         }catch(IOException e){file.failWrite(raw);throw e;}
         closeAudio();userFrames=samples.clone();retryAt=0;openAudio();
     }
+    public void importModel(byte[] raw)throws IOException{
+        float[] candidate=ModelFile.decode(raw);
+        android.util.AtomicFile file=new android.util.AtomicFile(new java.io.File(getFilesDir(),MODEL_FILE));
+        java.io.FileOutputStream stream=file.startWrite();
+        try{stream.write(raw);file.finishWrite(stream);}
+        catch(IOException e){file.failWrite(stream);throw e;}
+        closeAudio();model=candidate;modelState="Custom decoder";retryAt=0;openAudio();
+    }
+    public void factoryModel(){
+        new android.util.AtomicFile(new java.io.File(getFilesDir(),MODEL_FILE)).delete();
+        closeAudio();model=null;modelState="Factory decoder";retryAt=0;openAudio();
+    }
+    public String modelStatus(){return modelState;}
     public boolean hasUserFrames(){return userFrames!=null;}
     public String status(){
-        if(rate==0)return audioState;
+        if(rate==0)return audioState+" | "+modelState;
         int b=NativeAudio.bpm(),buf=NativeAudio.bufferMicros();
         String t=android.os.Build.VERSION.SDK_INT>=29?(" | thermal "+power.getCurrentThermalStatus()):"";
-        return rate+" Hz | device "+NativeAudio.device()+" | xruns "+NativeAudio.xruns()+" | queue drops "+NativeAudio.dropped()+
+        return rate+" Hz | device "+NativeAudio.device()+" | xruns "+NativeAudio.xruns()+" | queue drops "+NativeAudio.dropped()+"\nCallback peak "+(NativeAudio.peakLoad()/10.0)+"% | deadline misses "+NativeAudio.deadlineMisses()+" | "+modelState+
             "\n"+(b>0?String.format(java.util.Locale.US,"Clock %.1f BPM",b/1000.0):"Clock unlocked")+
             (NativeAudio.running()?" / running":" / stopped")+" | "+(buf>=0?String.format(java.util.Locale.US,"output queue %.1f ms",buf/1000.0):"output queue unavailable")+t;
     }

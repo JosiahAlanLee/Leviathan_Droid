@@ -16,9 +16,9 @@ public final class MainActivity extends Activity {
     private final boolean[][] touching=new boolean[4][4];
     private final boolean[] audition=new boolean[4];
     private final String[] names=Program.ENGINES;
-    private static final int OPEN_FRAMES=77;
+    private static final int OPEN_FRAMES=77,OPEN_MODEL=78;
     private final ServiceConnection conn=new ServiceConnection(){
-        public void onServiceConnected(ComponentName name,IBinder b){synth=((SynthService.LocalBinder)b).get();applyFrames();refresh();}
+        public void onServiceConnected(ComponentName name,IBinder b){synth=((SynthService.LocalBinder)b).get();applyFrames();applyModel();refresh();}
         public void onServiceDisconnected(ComponentName name){synth=null;}
     };
     private final Runnable poll=new Runnable(){public void run(){refresh();ui.postDelayed(this,200);}};
@@ -45,6 +45,15 @@ public final class MainActivity extends Activity {
         button(root,"Import 16-frame WAV",()->{
             Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(intent,OPEN_FRAMES);
+        });
+        button(root,"Import neural decoder (.ldn)",()->{
+            Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(intent,OPEN_MODEL);
+        });
+        button(root,"Restore factory decoder",()->{
+            if(synth!=null)new android.app.AlertDialog.Builder(this).setMessage("Restore factory decoder? Running audio restarts.")
+                .setPositiveButton("Restore",(d,w)->{if(synth!=null)synth.factoryModel();})
+                .setNegativeButton("Cancel",null).show();
         });
         button(root,"Coupled performances",()->{
             if(synth==null)return;
@@ -84,6 +93,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(24,16,24,16);scroll.addView(box);
         for(int k=5;k<=8;k++)programSlider(box,c,k,"Base "+Program.DEST[k-4],p[k]);
         selectProgram(box,c,9,"Source",Program.SOURCES,p[9]);
+        programSlider(box,c,36,"Neural mix (0 = sine fallback)",p[36]);
         selectProgram(box,c,10,"Shaper",Program.SHAPES,p[10]);
         selectProgram(box,c,11,"Filter",Program.FILTERS,p[11]);
         selectProgram(box,c,12,"Table"+(synth.hasUserFrames()?" (user loaded)":" (user empty)"),Program.TABLES,p[12]);
@@ -134,13 +144,28 @@ public final class MainActivity extends Activity {
         });box.addView(b);
     }
     private short[] pendingFrames;
+    private byte[] pendingModel;
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request!=OPEN_FRAMES||result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(request==OPEN_MODEL){
+            try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+                if(in==null)throw new java.io.IOException("Cannot open model");
+                pendingModel=ModelFile.read(in);applyModel();
+            }catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
+            return;
+        }
+        if(request!=OPEN_FRAMES)return;
         try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
             if(in==null)throw new java.io.IOException("Cannot open file");
             pendingFrames=FrameWav.read(in);applyFrames();
         }catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
+    }
+    private void applyModel(){
+        if(synth==null||pendingModel==null)return;
+        byte[] raw=pendingModel;pendingModel=null;
+        try{synth.importModel(raw);Toast.makeText(this,"Decoder loaded; running audio restarted",Toast.LENGTH_LONG).show();}
+        catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
     }
     private void applyFrames(){
         if(synth==null||pendingFrames==null)return;
