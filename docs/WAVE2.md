@@ -19,3 +19,6 @@ MIDI timestamps are CLOCK_MONOTONIC (zero means arrival). The fixed-size native 
 
 ## Deferred
 Actual hardware tests, DAC-time timestamp compensation, audio/control worker thread, MIDI 2.0, full patch format, audio graph, and Leviathan DSP imports. No additional engines in Wave 2.
+
+
+**Transport continuity correction (PR after Wave 7):** Local panic/flush and stream reopen no longer reset external transport intent. Tempo and beat position are retained/reacquired from the received MIDI journal; actual Stop/System Reset still stop transport. See [TRANSPORT.md](TRANSPORT.md) for current behavior and limitations. This supersedes earlier statements about clock reset on local operations.

@@ -61,8 +61,10 @@ class Coupling {
     }
 public:
     Coupling(){reset();}
+    void clearFeedback(){delay={};tap={};dc={};cursor=0;depth={};}
+    void resumeTransport(bool running){transport=running;}
     void reset(){
-        delay={};tap={};dc={};cursor=0;depth={};transport=false;clockPhase=0;clockModes={};
+        clearFeedback();transport=false;clockPhase=0;clockModes={};
         for(int i=0;i<4;i++)dyn[i].reset(seeds[i],i);
     }
     void seed(int part,int s){

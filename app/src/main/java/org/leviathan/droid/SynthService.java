@@ -351,7 +351,7 @@ public final class SynthService extends Service {
             }
             if(op==224)bends[ch]=a+128*b;
         }
-        if(s==0xff){NativeAudio.flush();return;}
+        if(s==0xff){cancelRecallLocked();NativeAudio.flush();NativeAudio.send(s,a,b,time);return;}
         if(s<240||s==0xf2||s==0xf8||s==0xfa||s==0xfb||s==0xfc)NativeAudio.send(s,a,b,time);
     }
     public void send(int s,int a,int b){synchronized(state){dispatchLocked(s,a,b,0);}}
@@ -466,6 +466,6 @@ public final class SynthService extends Service {
         destroyed=true;main.removeCallbacksAndMessages(null);end();save();
         if(midi!=null)midi.unregisterDeviceCallback(midiDevices);
         if(audio!=null)audio.unregisterAudioDeviceCallback(audioDevices);
-        disconnect();super.onDestroy();
+        disconnect();NativeAudio.resetTransport();super.onDestroy();
     }
 }

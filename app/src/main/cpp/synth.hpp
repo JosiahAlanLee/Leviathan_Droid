@@ -53,15 +53,28 @@ public:
     explicit Synth(float rate=48000,const UserFrames* user=nullptr,const Weights* custom=nullptr):sr(rate),rom(user),decoder(custom),memories{AudioMemory(rate),AudioMemory(rate),AudioMemory(rate),AudioMemory(rate)} {
         for(int i=0;i<4;i++){parts[i].engine=i;parts[i].program.set(0,i);}
     }
-    void panic(){for(auto &v:voices)v=Voice{};for(auto &p:parts){p.neural=NeuralState{};p.imprint=ImprintState{};}coupling.reset();}
+    void panic(){for(auto &v:voices)v=Voice{};for(auto &p:parts){p.neural=NeuralState{};p.imprint=ImprintState{};}coupling.clearFeedback();}
     void resetClock(){clock.reset();coupling.reset();}
+    void restoreClock(const ClockSnapshot& state,int64_t now){
+        clock.restore(state,now);coupling.resumeTransport(clock.isRunning());
+        clockGain=clock.tremolo(2);
+        for(auto &p:parts)p.dividedGain=clock.tremolo(p.program.v[37]);
+    }
+    float clockTremolo(int division)const{return clock.tremolo(division);}
+    double clockBarBeats()const{return clock.barBeats();}
     size_t memoryCount(int part)const{return memories[std::clamp(part,0,3)].count();}
     uint8_t byteWord(int part)const{return coupling.word(part);}
     int bpmMilli()const{return int(clock.bpm()*1000+.5);}
     bool clockRunning()const{return clock.isRunning();}
     void timedEvent(Event e,int64_t ns){clock.message(e.status,e.a,e.b,ns);event(e);}
     void event(Event e) {
-        if(e.status==0xfc || e.status==0xff){panic();return;}
+        if(e.status==0xfc || e.status==0xff){
+            // Actual MIDI transport messages, unlike a local voice panic.
+            panic();coupling.reset();
+            if(e.status==0xff)clock.reset();
+            else if(clock.isRunning())clock.message(0xfc,0,0,0);
+            return;
+        }
         if(e.status>=0x110&&e.status<=0x113){memories[e.status&3].clear();for(auto &p:parts)p.imprint=ImprintState{};return;}
         if(e.status>=0x100&&e.status<=0x103){int ch=e.status&3;auto &p=parts[ch];p.program.set(e.a,e.b);p.update();if(e.a==34)coupling.seed(ch,p.program.v[34]);return;}
         if(e.status>=0xf0){coupling.midi(e.status,parts);return;}

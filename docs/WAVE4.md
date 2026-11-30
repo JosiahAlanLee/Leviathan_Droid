@@ -16,3 +16,6 @@ Load through Coupled performances: Ring of four (phase modulation ring), Clocked
 
 ## Validation
 Host tests cover fixed-delay timing, reset, register division and transport, deterministic render partition invariance, bounded finite dense 32-voice stress at 44.1/48/96 kHz, audible difference from uncoupled patch, panic silence and preset range/migration behavior. Pixel/USB actual CPU, latency, thermals and routing not yet verified. No granular spectral memory, patch evolution algorithm, full ByteBus tracker compatibility, or neural inference; these are next experiments.
+
+
+**Transport continuity correction (PR after Wave 7):** Local panic/flush and stream reopen no longer reset external transport intent. Tempo and beat position are retained/reacquired from the received MIDI journal; actual Stop/System Reset still stop transport. See [TRANSPORT.md](TRANSPORT.md) for current behavior and limitations. This supersedes earlier statements about clock reset on local operations.
