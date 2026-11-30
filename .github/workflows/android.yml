@@ -21,6 +21,8 @@ jobs:
       - run: javac -d /tmp/ld-preset app/src/main/java/org/leviathan/droid/Program.java app/src/main/java/org/leviathan/droid/CoupledPresets.java tests/CoupledPresetsTest.java && java -cp /tmp/ld-preset org.leviathan.droid.CoupledPresetsTest
       - run: javac -d /tmp/ld-model app/src/main/java/org/leviathan/droid/ModelFile.java tests/ModelFileTest.java && java -cp /tmp/ld-model org.leviathan.droid.ModelFileTest
       - run: python3 -m py_compile tools/train_spectral.py tools/cycles_to_csv.py
+      - run: javac -d /tmp/ld-performance app/src/main/java/org/leviathan/droid/Program.java app/src/main/java/org/leviathan/droid/MidiRouting.java app/src/main/java/org/leviathan/droid/PerformanceFile.java tests/PerformanceTest.java && java -cp /tmp/ld-performance org.leviathan.droid.PerformanceTest
+      - run: c++ -std=c++17 -O2 -Wall -Wextra tests/clock_divisions_test.cpp -o /tmp/ld-clockdiv && /tmp/ld-clockdiv
   apk:
     runs-on: ubuntu-latest
     steps:

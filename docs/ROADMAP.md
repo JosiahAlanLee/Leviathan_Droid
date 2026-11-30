@@ -8,7 +8,7 @@ Wave 1: foreground prototype. Stock Android, four parts on channels 1–4, eight
 - Wave 3: versioned program controls, four macro routes per part, OTIS-inspired mipmapped ROM scan, twin scan, three-stage programmable graph, user frame WAV import and voice-steal transition. Adaptation rather than full Rust rack import; hardware validation pending. See docs/WAVE3.md.
 - Wave 4: fixed 64-sample causal inter-part feedback, bipolar audio/control routes, clocked byte registers, seeded logistic/random generators, coupled phase and damped resonator lattice sources, three deterministic performances. Granular spectral memory and generative patch evolution deferred; see docs/WAVE4.md.
 - Wave 5: offline 4D-latent neural spectral decoder, factory synthetic training, strict custom weight import, CPU-native harmonic rendering and callback deadline telemetry. GPU trainer provided; actual ARM timing and neural audio corpus experiments pending. See docs/WAVE5.md.
-- Wave 6: performance banks, robust MIDI learn, external clock divisions, channel mapping, program change bank selection, preset exchange and USB multichannel output where hardware supports it.
+- Wave 6: 64 performance slots, MIDI learn, per-part input channel/layer/off, opt-in channel 16 Bank Select + Program Change, portable checksummed patch exchange, per-part tremolo clock divisions. USB multichannel output deferred pending hardware validation. See docs/WAVE6.md.
 
 ## Hardware acceptance
 

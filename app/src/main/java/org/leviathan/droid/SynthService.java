@@ -16,6 +16,12 @@ public final class SynthService extends Service {
     private final Object state=new Object();
     private final int[][] params=new int[4][Program.COUNT]; // engine, alpha, beta, sync depth, gain
     private final int[] bends={8192,8192,8192,8192};
+    private final MidiRouting routing=new MidiRouting();
+    private boolean remoteBank=false,recallPending=false;
+    private int remoteBankIndex=0,recallSerial=0;
+    private int learnPart=-1,learnTarget=-1;
+    private long learnUntil=0;
+    private String learnStatus="",performanceStatus="Current performance";
     private final IBinder binder=new LocalBinder();
     private MidiManager midi;
     private MidiDevice device;
@@ -63,6 +69,13 @@ public final class SynthService extends Service {
             defaults[1]=legacy.getInt("macro"+c+"_0",32);defaults[2]=legacy.getInt("macro"+c+"_1",45);
             for(int k=0;k<Program.COUNT;k++)params[c][k]=Program.limit(k,prefs.getInt("p"+c+"_"+k,defaults[k]));
         }
+        for(int c=0;c<4;c++){
+            routing.setChannel(c,Math.max(0,Math.min(16,prefs.getInt("channel"+c,c+1))));
+            int[] map=new int[4];
+            for(int k=0;k<4;k++)map[k]=prefs.getInt("map"+c+"_"+k,MidiRouting.DEFAULT_CC[k]);
+            routing.restore(c,map);
+        }
+        remoteBank=prefs.getBoolean("remoteBank",false);
         save();
         android.util.AtomicFile frameFile=new android.util.AtomicFile(new java.io.File(getFilesDir(),FRAME_FILE));
         try(java.io.DataInputStream in=new java.io.DataInputStream(frameFile.openRead())){
@@ -230,7 +243,7 @@ public final class SynthService extends Service {
             if(d==null){selectedId=-1;midiRetryAt=SystemClock.elapsedRealtime()+1500;midiState="MIDI open failed";return;}
             device=d;port=d.openOutputPort(number);
             if(port==null){disconnect();midiRetryAt=SystemClock.elapsedRealtime()+1500;midiState="MIDI port unavailable";return;}
-            MidiParser parser=new MidiParser((s,a,b)->dispatchLocked(s,a,b,packetTime));
+            MidiParser parser=new MidiParser((s,a,b)->externalLocked(s,a,b,packetTime));
             port.connect(new MidiReceiver(){
                 @Override public void onSend(byte[] data,int offset,int count,long stamp){
                     synchronized(state){
@@ -244,11 +257,89 @@ public final class SynthService extends Service {
         },main);
     }
     private void disconnect(){
-        synchronized(state){epoch++;NativeAudio.flush();}
+        synchronized(state){epoch++;cancelRecallLocked();learnPart=-1;learnStatus="";NativeAudio.flush();}
         selectedId=-1;
         try{if(port!=null)port.close();}catch(IOException ignored){}
         try{if(device!=null)device.close();}catch(IOException ignored){}
         port=null;device=null;
+    }
+    private void cancelRecallLocked(){recallSerial++;recallPending=false;}
+    private void externalLocked(int s,int a,int b,long time){
+        if(s>=240){dispatchLocked(s,a,b,time);return;}
+        int ext=(s&15)+1,op=s&240;
+        if(remoteBank&&ext==16){
+            if(op==176&&a==0&&b<PerformanceFile.BANKS)remoteBankIndex=b;
+            if(op==192&&a<PerformanceFile.SLOTS){
+                final int bank=remoteBankIndex,slot=a;
+                // Preference metadata is already in memory. No file IO or native
+                // close/open on MIDI receiver thread. Empty slot is a no-op.
+                if(!prefs.contains(PerformanceFile.key(bank,slot)))return;
+                final int token=++recallSerial;recallPending=true;
+                main.post(()->{
+                    synchronized(state){
+                        if(token!=recallSerial||destroyed||!remoteBank)return;
+                        try{loadSlot(bank,slot);}catch(IOException e){performanceStatus="Recall failed: "+e.getMessage();}
+                        finally{recallPending=false;}
+                    }
+                });
+            }
+            return;
+        }
+        if(recallPending)return;
+        int mask=routing.mask(ext,remoteBank);
+        if(learnPart>=0&&SystemClock.elapsedRealtime()>learnUntil){learnPart=-1;learnStatus="Learn timed out";}
+        if(op==176&&learnPart>=0&&(mask&(1<<learnPart))!=0&&MidiRouting.learnable(a)){
+            if(routing.setCC(learnPart,learnTarget,a)){
+                learnStatus="Part "+(learnPart+1)+" learned CC"+a;
+                learnPart=-1;
+                persistRoutingLocked();
+                // Learning itself must not jump any destination or affect layered parts.
+                return;
+            }
+            learnStatus="CC"+a+" already assigned; try another";
+            return;
+        }
+        for(int part=0;part<4;part++)if((mask&(1<<part))!=0){
+            if(op==176){int dest=routing.translate(part,a);if(dest>=0)dispatchLocked(op|part,dest,b,time);}
+            else if(op==128||op==144||op==192||op==224)dispatchLocked(op|part,a,b,time);
+        }
+    }
+    private void persistRoutingLocked(){
+        SharedPreferences.Editor ed=prefs.edit().putBoolean("remoteBank",remoteBank);
+        for(int p=0;p<4;p++){
+            ed.putInt("channel"+p,routing.channel(p));
+            for(int k=0;k<4;k++)ed.putInt("map"+p+"_"+k,routing.cc(p,k));
+        }
+        ed.apply();
+    }
+    public int channel(int part){synchronized(state){return routing.channel(part);}}
+    public int mappedCC(int part,int target){synchronized(state){return routing.cc(part,target);}}
+    public boolean remoteBank(){synchronized(state){return remoteBank;}}
+    public void setChannel(int part,int ch){
+        synchronized(state){
+            if(routing.channel(part)==ch)return;
+            routing.setChannel(part,ch);cancelRecallLocked();learnPart=-1;learnStatus="";
+            // Prevent held notes under an old input route becoming stuck.
+            NativeAudio.flush();persistRoutingLocked();
+        }
+    }
+    public void setRemoteBank(boolean enabled){
+        synchronized(state){remoteBank=enabled;remoteBankIndex=0;cancelRecallLocked();learnPart=-1;learnStatus="";NativeAudio.flush();persistRoutingLocked();}
+    }
+    public void armLearn(int part,int target){
+        synchronized(state){
+            if(routing.channel(part)==0||(remoteBank&&routing.channel(part)==16)){learnStatus="Choose an active input channel first";learnPart=-1;return;}
+            learnPart=part;learnTarget=target;learnUntil=SystemClock.elapsedRealtime()+15000;
+            learnStatus="Learn: part "+(part+1)+" — send CC on channel "+routing.channel(part);
+        }
+    }
+    public void cancelLearn(){synchronized(state){learnPart=-1;learnStatus="";}}
+    public void resetMapping(int part){synchronized(state){routing.reset(part);learnPart=-1;learnStatus="Default mapping restored";persistRoutingLocked();}}
+    public String routingStatus(){
+        synchronized(state){
+            if(learnPart>=0&&SystemClock.elapsedRealtime()>learnUntil){learnPart=-1;learnStatus="Learn timed out";}
+            return performanceStatus+(remoteBank?" | Remote bank "+(remoteBankIndex+1):"")+(learnStatus.isEmpty()?"":"\n"+learnStatus);
+        }
     }
     private void dispatchLocked(int s,int a,int b,long time){
         int ch=s&15,op=s&240;
@@ -264,7 +355,7 @@ public final class SynthService extends Service {
         if(s<240||s==0xf2||s==0xf8||s==0xfa||s==0xfb||s==0xfc)NativeAudio.send(s,a,b,time);
     }
     public void send(int s,int a,int b){synchronized(state){dispatchLocked(s,a,b,0);}}
-    public void panic(){synchronized(state){NativeAudio.flush();}}
+    public void panic(){synchronized(state){cancelRecallLocked();NativeAudio.flush();}}
     public int[] part(int ch){synchronized(state){return params[ch].clone();}}
     public void edit(int ch,int k,int value){
         synchronized(state){
@@ -289,6 +380,41 @@ public final class SynthService extends Service {
             save();
             retryAt=0;openAudio();
         }
+    }
+    public byte[] exportPerformance()throws IOException{
+        synchronized(state){return PerformanceFile.encode(params);}
+    }
+    public boolean occupied(int bank,int slot){return prefs.contains(PerformanceFile.key(bank,slot));}
+    public void storeSlot(int bank,int slot)throws IOException{
+        synchronized(state){
+            String key=PerformanceFile.key(bank,slot);
+            String data=android.util.Base64.encodeToString(PerformanceFile.encode(params),android.util.Base64.NO_WRAP);
+            if(!prefs.edit().putString(key,data).commit())throw new IOException("Could not persist slot");
+            performanceStatus="Stored bank "+(bank+1)+" / "+(slot+1);
+        }
+    }
+    public void loadSlot(int bank,int slot)throws IOException{
+        synchronized(state){
+            String data=prefs.getString(PerformanceFile.key(bank,slot),null);
+            if(data==null)throw new IOException("Empty performance slot");
+            byte[] raw;
+            try{raw=android.util.Base64.decode(data,android.util.Base64.DEFAULT);}
+            catch(IllegalArgumentException e){throw new IOException("Corrupt slot",e);}
+            applyPerformance(PerformanceFile.decode(raw));
+            performanceStatus="Bank "+(bank+1)+" / "+(slot+1);
+        }
+    }
+    public void importPerformance(byte[] raw)throws IOException{
+        int[][] next=PerformanceFile.decode(raw);
+        synchronized(state){applyPerformance(next);performanceStatus="Imported performance";}
+    }
+    private void applyPerformance(int[][] next){
+        // Called only on main. Stop/reopen avoids partial patch application and
+        // leaves no outstanding note or timestamped event from the previous patch.
+        cancelRecallLocked();learnPart=-1;learnStatus="";
+        closeAudio();
+        for(int c=0;c<4;c++){System.arraycopy(next[c],0,params[c],0,Program.COUNT);bends[c]=8192;}
+        save();retryAt=0;openAudio();
     }
     public void save(){
         SharedPreferences.Editor ed=prefs.edit();
