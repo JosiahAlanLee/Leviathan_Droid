@@ -8,6 +8,7 @@
 #include "coupling.hpp"
 #include "neural.hpp"
 #include "memory.hpp"
+#include "recurrent.hpp"
 
 namespace ld {
 constexpr float tau = 6.283185307179586f;
@@ -22,6 +23,7 @@ struct Part {
     std::array<float,4> target{32/127.f,45/127.f,64/127.f,64/127.f},value{.25f,.35f,64/127.f,64/127.f};
     float g=0,k=1;
     NeuralState neural;
+    RecurrentState recurrent;
     ImprintState imprint;
     void update(){target=program.target();}
 };
@@ -48,12 +50,14 @@ class Synth {
     std::array<AudioMemory,4> memories;
     ImprintAnalyzer analyzer;
     unsigned controlTick=0;
+    std::array<std::array<float,128>,4> scope{};
+    unsigned scopeCursor=0,scopeVersion=0;
     float clockGain=1;
 public:
     explicit Synth(float rate=48000,const UserFrames* user=nullptr,const Weights* custom=nullptr):sr(rate),rom(user),decoder(custom),memories{AudioMemory(rate),AudioMemory(rate),AudioMemory(rate),AudioMemory(rate)} {
         for(int i=0;i<4;i++){parts[i].engine=i;parts[i].program.set(0,i);}
     }
-    void panic(){for(auto &v:voices)v=Voice{};for(auto &p:parts){p.neural=NeuralState{};p.imprint=ImprintState{};}coupling.clearFeedback();}
+    void panic(){for(auto &v:voices)v=Voice{};for(auto &p:parts){p.neural=NeuralState{};p.recurrent.reset();p.imprint=ImprintState{};}coupling.clearFeedback();}
     void resetClock(){clock.reset();coupling.reset();}
     void restoreClock(const ClockSnapshot& state,int64_t now){
         clock.restore(state,now);coupling.resumeTransport(clock.isRunning());
@@ -62,6 +66,8 @@ public:
     }
     float clockTremolo(int division)const{return clock.tremolo(division);}
     double clockBarBeats()const{return clock.barBeats();}
+    unsigned traceVersion()const{return scopeVersion;}
+    float trace(int part,int sample)const{return scope[part][(scopeCursor+unsigned(sample))%128];}
     size_t memoryCount(int part)const{return memories[std::clamp(part,0,3)].count();}
     uint8_t byteWord(int part)const{return coupling.word(part);}
     int bpmMilli()const{return int(clock.bpm()*1000+.5);}
@@ -141,13 +147,16 @@ public:
             }
             if((tick&(neuralInterval-1))==0)for(int c=0;c<4;c++){
                 auto &p=parts[c];bool used=false;
-                if(p.program.v[9]==6&&p.program.v[36]>0)
+                if((p.program.v[9]==6||p.program.v[9]==9)&&p.program.v[36]>0)
                     for(int i=c*8;i<c*8+8;i++)if(voices[i].active&&voices[i].engine==6){used=true;break;}
                 if(used){
                     std::array<float,4> latent{};
                     for(int j=0;j<4;j++)latent[j]=unit(p.value[j]+.5f*mods[c][j]);
+                    if(p.program.v[9]==9)latent=p.recurrent.advance(latent,double(neuralInterval)/sr,p.program.v[43]/127.f);
+                    else p.recurrent.reset();
                     p.neural.target(decoder.decode(latent),p.program.v[36]/127.f);
                 }else if(p.neural.active){
+                    p.recurrent.reset();
                     if(p.neural.mix>0.00001f)p.neural.target(Spectrum{},0);
                     else p.neural=NeuralState{};
                 }
@@ -215,7 +224,7 @@ public:
                     case 3:source=std::sin(tau*phase+4*x*aux);break;
                     case 4:source=v.lattice.step(v.phase,inc,z,w,.35f+.65f*x);break;
                     case 5:source=v.lattice.oscillator(phase,inc,x,z,w);break;
-                    case 6:source=p.neural.sample(phase,inc);break;
+                    case 6:case 9:source=p.neural.sample(phase,inc);break;
                     case 7:{
                         int bank=p.program.v[39]==4?v.part:p.program.v[39];
                         source=v.granular.sample(memories[bank],bank,sr,v.freq*bend[v.part]/261.625565f,x,b,z,w,p.program.v[41]!=0);
@@ -236,6 +245,10 @@ public:
             for(int c=0;c<4;c++)if(parts[c].program.v[38]){
                 int source=parts[c].program.v[42]==4?c:parts[c].program.v[42];
                 memories[c].capture(sum[source],parts[c].program.v[38],parts[c].program.v[40]/127.f,dcCoef);
+            }
+            if((tick&7)==0){
+                for(int c=0;c<4;c++)scope[c][scopeCursor]=std::clamp(sum[c],-1.f,1.f);
+                if(++scopeCursor==128){scopeCursor=0;++scopeVersion;}
             }
             coupling.end(sum,dcCoef);
             out[n*2]=.8f*std::tanh(l);out[n*2+1]=.8f*std::tanh(r);

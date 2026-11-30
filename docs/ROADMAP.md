@@ -17,3 +17,5 @@ Set Zaquencer track channels to 1,2,3,4; Alpha type CC16 and Beta type CC17. Con
 - Wave 7: internal capture, two-grain playback, eight-harmonic spectral imprint, bounded recursive capture and diagnostics. See docs/WAVE7.md. Future: patch evolution, recurrent neural dynamics, multichannel/external audio.
 
 - Wave 8: seeded patch evolution, scoped profiles, six children per generation, grouped crossover, discrete morph previews, protected original and explicit acceptance. See docs/WAVE8.md. Wave 9 recurrent learned modulation remains next.
+
+- Wave 9: responsive desktop/portrait panel and lightweight recurrent learned spectral control. Wave 10 external audio and USB multichannel remain dependent on hardware tests.

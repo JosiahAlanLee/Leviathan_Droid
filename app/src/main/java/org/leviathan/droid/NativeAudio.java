@@ -4,6 +4,7 @@ final class NativeAudio {
     static synchronized native boolean setUserFrames(short[] frames);
     static synchronized native boolean setModel(float[] model);
     static synchronized native int peakLoad();
+    static synchronized native float[] scope();
     static synchronized native int memoryFrames(int part);
     static synchronized native int deadlineMisses();
     static synchronized native int start(int device);

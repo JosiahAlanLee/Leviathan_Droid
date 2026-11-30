@@ -359,6 +359,7 @@ public final class SynthService extends Service {
     }
     public void send(int s,int a,int b){synchronized(state){dispatchLocked(s,a,b,0);}}
     public void clearMemory(int part){synchronized(state){if(part>=0&&part<4)NativeAudio.send(0x110|part,0,0,0);}}
+    public float[] scope(){return NativeAudio.scope();}
     public String memoryStatus(){
         if(rate<=0)return "Memory: audio stopped";
         StringBuilder b=new StringBuilder("Memory (seconds):");
