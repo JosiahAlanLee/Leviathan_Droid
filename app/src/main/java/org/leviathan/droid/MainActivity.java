@@ -15,9 +15,10 @@ public final class MainActivity extends Activity {
     private final SeekBar[][] sliders=new SeekBar[4][4];
     private final boolean[][] touching=new boolean[4][4];
     private final boolean[] audition=new boolean[4];
-    private final String[] names={"Folded phase","FM","Inharmonic","Phase feedback"};
+    private final String[] names=Program.ENGINES;
+    private static final int OPEN_FRAMES=77;
     private final ServiceConnection conn=new ServiceConnection(){
-        public void onServiceConnected(ComponentName name,IBinder b){synth=((SynthService.LocalBinder)b).get();refresh();}
+        public void onServiceConnected(ComponentName name,IBinder b){synth=((SynthService.LocalBinder)b).get();applyFrames();refresh();}
         public void onServiceDisconnected(ComponentName name){synth=null;}
     };
     private final Runnable poll=new Runnable(){public void run(){refresh();ui.postDelayed(this,200);}};
@@ -41,6 +42,10 @@ public final class MainActivity extends Activity {
         button(root,"Panic",()->{if(synth!=null)synth.panic();});
         button(root,"Select MIDI source",()->{if(synth!=null)synth.chooseMidi(this);});
         button(root,"Select audio output",()->{if(synth!=null)synth.chooseAudio(this);});
+        button(root,"Import 16-frame WAV",()->{
+            Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(intent,OPEN_FRAMES);
+        });
         button(root,"Save performance",()->{if(synth!=null){synth.save();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();}});
         for(int ch=0;ch<4;ch++){
             final int c=ch;
@@ -52,6 +57,7 @@ public final class MainActivity extends Activity {
                 new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" engine")
                     .setItems(names,(dialog,pos)->{if(synth!=null){synth.edit(c,0,pos);synth.save();refresh();}}).show();
             });root.addView(select);
+            button(root,"Program / macro matrix",()->{if(synth!=null)programDialog(c);});
             slider(root,ch,0,"Alpha / CC16");slider(root,ch,1,"Beta / CC17");
             slider(root,ch,2,"Beat tremolo / CC18");slider(root,ch,3,"Level / CC7");
             Button test=new Button(this);test.setText("Hold to audition");
@@ -62,6 +68,56 @@ public final class MainActivity extends Activity {
                 return true;
             });root.addView(test);
         }
+    }
+    private void programDialog(int c){
+        if(synth==null)return;
+        int[] p=synth.part(c);
+        ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(24,16,24,16);scroll.addView(box);
+        for(int k=5;k<=8;k++)programSlider(box,c,k,"Base "+Program.DEST[k-4],p[k]);
+        selectProgram(box,c,9,"Source",Program.SOURCES,p[9]);
+        selectProgram(box,c,10,"Shaper",Program.SHAPES,p[10]);
+        selectProgram(box,c,11,"Filter",Program.FILTERS,p[11]);
+        selectProgram(box,c,12,"Table"+(synth.hasUserFrames()?" (user loaded)":" (user empty)"),Program.TABLES,p[12]);
+        for(int r=0;r<4;r++){
+            int k=13+r*3;String name=(r<2?"Alpha":"Beta")+" route "+(r%2+1);
+            selectProgram(box,c,k,name,Program.DEST,p[k]);
+            programSlider(box,c,k+1,"Start value",p[k+1]);programSlider(box,c,k+2,"End value",p[k+2]);
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" program")
+            .setView(scroll).setPositiveButton("Save",(d,w)->{if(synth!=null)synth.save();})
+            .setNegativeButton("Close",null).show();
+    }
+    private void selectProgram(LinearLayout box,int c,int k,String label,String[] values,int initial){
+        Button b=new Button(this);b.setText(label+": "+values[initial]);
+        b.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle(label).setItems(values,(d,i)->{
+            if(synth!=null){synth.edit(c,k,i);b.setText(label+": "+values[i]);}
+        }).show());box.addView(b);
+    }
+    private void programSlider(LinearLayout box,int c,int k,String label,int initial){
+        TextView t=new TextView(this);t.setText(label+" "+initial);box.addView(t);
+        SeekBar b=new SeekBar(this);b.setMax(127);b.setProgress(initial);
+        b.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar bar,int value,boolean user){
+                t.setText(label+" "+value);if(user&&synth!=null)synth.edit(c,k,value);
+            }
+            public void onStartTrackingTouch(SeekBar bar){}
+            public void onStopTrackingTouch(SeekBar bar){}
+        });box.addView(b);
+    }
+    private short[] pendingFrames;
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=OPEN_FRAMES||result!=RESULT_OK||data==null||data.getData()==null)return;
+        try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+            if(in==null)throw new java.io.IOException("Cannot open file");
+            pendingFrames=FrameWav.read(in);applyFrames();
+        }catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
+    }
+    private void applyFrames(){
+        if(synth==null||pendingFrames==null)return;
+        short[] frames=pendingFrames;pendingFrames=null;
+        try{synth.importFrames(frames);Toast.makeText(this,"User frames loaded; running audio restarted",Toast.LENGTH_LONG).show();}
+        catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
     }
     private void release(int c){if(audition[c]){audition[c]=false;if(synth!=null)synth.send(0x80|c,48+c*5,0);}}
     private void refresh(){

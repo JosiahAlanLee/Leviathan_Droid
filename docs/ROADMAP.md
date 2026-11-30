@@ -5,7 +5,7 @@ Wave 1: foreground prototype. Stock Android, four parts on channels 1–4, eight
 ## Next gates
 
 - Wave 2: foreground media playback service, audio route selection and reconnect, wake management, timestamped MIDI scheduler and clock modulation implemented. Hardware validation pending; see docs/WAVE2.md. No root. No Internet permission.
-- Wave 3: stable engine interface with patch schema/versioning and per-part macro matrix; import reusable Leviathan OTIS/OT2 and VAST components only after dependency/license review. Anti-aliased oscillators, click-free voice steal, smoother gains, bounded per-part CPU.
+- Wave 3: versioned program controls, four macro routes per part, OTIS-inspired mipmapped ROM scan, twin scan, three-stage programmable graph, user frame WAV import and voice-steal transition. Adaptation rather than full Rust rack import; hardware validation pending. See docs/WAVE3.md.
 - Wave 4: experimental graph: causal one-block feedback between parts, audio-rate modulation, nonlinear state-space oscillators, coupled resonator lattices, granular spectral memory and patch evolution with reproducible seeds. Explicit feedback gain limits, DC blocking and panic.
 - Wave 5: optional lightweight neural synthesis trained off-device. Compare ARM CPU inference and other available accelerators against deadline, battery and heat; native deterministic DSP fallback. No cloud inference required.
 - Wave 6: performance banks, robust MIDI learn, external clock divisions, channel mapping, program change bank selection, preset exchange and USB multichannel output where hardware supports it.

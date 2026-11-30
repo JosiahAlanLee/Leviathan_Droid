@@ -7,6 +7,8 @@
 namespace {
 AAudioStream* stream=nullptr;
 std::unique_ptr<ld::Synth> synth;
+ld::UserFrames userFrames{};
+bool userLoaded=false;
 constexpr unsigned cap=1024;
 std::array<ld::TimedEvent,cap> queue{};
 ld::Timeline<cap> pending;
@@ -78,7 +80,7 @@ extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNI
         stop();return AAUDIO_ERROR_INVALID_FORMAT;
     }
     if(device!=0&&AAudioStream_getDeviceId(stream)!=device){stop();return AAUDIO_ERROR_UNAVAILABLE;}
-    rate=AAudioStream_getSampleRate(stream);synth=std::make_unique<ld::Synth>(rate);
+    rate=AAudioStream_getSampleRate(stream);synth=std::make_unique<ld::Synth>(rate,userLoaded?&userFrames:nullptr);
     AAudioStream_setBufferSizeInFrames(stream,2*AAudioStream_getFramesPerBurst(stream));
     rc=AAudioStream_requestStart(stream);if(rc!=AAUDIO_OK){stop();return rc;}
     return rate;
@@ -108,4 +110,13 @@ extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_bufferMic
     const double played=frame+double(nowNs()-stamp)*rate/1.e9;
     const double queued=AAudioStream_getFramesWritten(stream)-played;
     return int(std::max(0.,std::min(1.e6,queued*1.e6/rate)));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_setUserFrames(JNIEnv* env,jclass,jshortArray frames){
+    if(stream)return JNI_FALSE;
+    if(!frames){userLoaded=false;return JNI_TRUE;}
+    if(env->GetArrayLength(frames)!=int(userFrames.size()))return JNI_FALSE;
+    env->GetShortArrayRegion(frames,0,int(userFrames.size()),reinterpret_cast<jshort*>(userFrames.data()));
+    if(env->ExceptionCheck())return JNI_FALSE;
+    userLoaded=true;return JNI_TRUE;
 }
