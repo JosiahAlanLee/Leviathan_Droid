@@ -355,6 +355,13 @@ public final class SynthService extends Service {
         if(s<240||s==0xf2||s==0xf8||s==0xfa||s==0xfb||s==0xfc)NativeAudio.send(s,a,b,time);
     }
     public void send(int s,int a,int b){synchronized(state){dispatchLocked(s,a,b,0);}}
+    public void clearMemory(int part){synchronized(state){if(part>=0&&part<4)NativeAudio.send(0x110|part,0,0,0);}}
+    public String memoryStatus(){
+        if(rate<=0)return "Memory: audio stopped";
+        StringBuilder b=new StringBuilder("Memory (seconds):");
+        for(int c=0;c<4;c++)b.append(String.format(java.util.Locale.US," %d=%.2f",c+1,NativeAudio.memoryFrames(c)/(double)rate));
+        return b.toString();
+    }
     public void panic(){synchronized(state){cancelRecallLocked();NativeAudio.flush();}}
     public int[] part(int ch){synchronized(state){return params[ch].clone();}}
     public void edit(int ch,int k,int value){

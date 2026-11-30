@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstdint>
 namespace ld {
-constexpr int engineCount=7, parameterCount=38;
+constexpr int engineCount=7, parameterCount=43;
 constexpr float pi=3.14159265358979323846f, twopi=2*pi;
 inline float unit(float x){return std::clamp(x,0.f,1.f);}
 inline float frac(float x){return x-std::floor(x);}
@@ -15,17 +15,19 @@ struct Program {
     // then four routes, each destination/start/end. Two routes per macro.
     std::array<int,parameterCount> v{0,32,45,0,89,0,0,64,64,0,0,0,0,
         1,0,127,0,0,0,2,0,127,0,0,0,
-        0,0,64,0,0,64,48,0,0,64,4,127,2};
+        0,0,64,0,0,64,48,0,0,64,4,127,2,0,4,64,0,4};
     static int maximum(int k){
         if(k==0)return engineCount-1;
-        if(k==9)return 6;
+        if(k==9)return 8;
         if(k==10||k==11)return 3;
         if(k==12)return 8;
         if(k>=13&&k<25&&(k-13)%3==0)return 4;
         if(k==25||k==28)return 11;
         if(k==26||k==29||k==32)return 6;
         if(k==33)return 3;
-        if(k==35||k==37)return 4;
+        if(k==35||k==37||k==39||k==42)return 4;
+        if(k==38)return 2;
+        if(k==41)return 1;
         return 127;
     }
     void set(int k,int value){if(k>=0&&k<parameterCount)v[k]=std::clamp(value,0,maximum(k));}

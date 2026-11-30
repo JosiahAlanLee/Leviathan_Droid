@@ -7,6 +7,7 @@
 #include "program.hpp"
 #include "coupling.hpp"
 #include "neural.hpp"
+#include "memory.hpp"
 
 namespace ld {
 constexpr float tau = 6.283185307179586f;
@@ -21,6 +22,7 @@ struct Part {
     std::array<float,4> target{32/127.f,45/127.f,64/127.f,64/127.f},value{.25f,.35f,64/127.f,64/127.f};
     float g=0,k=1;
     NeuralState neural;
+    ImprintState imprint;
     void update(){target=program.target();}
 };
 struct Voice {
@@ -32,6 +34,7 @@ struct Voice {
     int engine=0;
     GraphState graph;
     Lattice lattice;
+    GranularVoice granular;
 };
 class Synth {
     std::array<Voice,32> voices{};
@@ -42,20 +45,24 @@ class Synth {
     WaveRom rom;
     Coupling coupling;
     SpectralDecoder decoder;
+    std::array<AudioMemory,4> memories;
+    ImprintAnalyzer analyzer;
     unsigned controlTick=0;
     float clockGain=1;
 public:
-    explicit Synth(float rate=48000,const UserFrames* user=nullptr,const Weights* custom=nullptr):sr(rate),rom(user),decoder(custom) {
+    explicit Synth(float rate=48000,const UserFrames* user=nullptr,const Weights* custom=nullptr):sr(rate),rom(user),decoder(custom),memories{AudioMemory(rate),AudioMemory(rate),AudioMemory(rate),AudioMemory(rate)} {
         for(int i=0;i<4;i++){parts[i].engine=i;parts[i].program.set(0,i);}
     }
-    void panic(){for(auto &v:voices)v=Voice{};for(auto &p:parts)p.neural=NeuralState{};coupling.reset();}
+    void panic(){for(auto &v:voices)v=Voice{};for(auto &p:parts){p.neural=NeuralState{};p.imprint=ImprintState{};}coupling.reset();}
     void resetClock(){clock.reset();coupling.reset();}
+    size_t memoryCount(int part)const{return memories[std::clamp(part,0,3)].count();}
     uint8_t byteWord(int part)const{return coupling.word(part);}
     int bpmMilli()const{return int(clock.bpm()*1000+.5);}
     bool clockRunning()const{return clock.isRunning();}
     void timedEvent(Event e,int64_t ns){clock.message(e.status,e.a,e.b,ns);event(e);}
     void event(Event e) {
         if(e.status==0xfc || e.status==0xff){panic();return;}
+        if(e.status>=0x110&&e.status<=0x113){memories[e.status&3].clear();for(auto &p:parts)p.imprint=ImprintState{};return;}
         if(e.status>=0x100&&e.status<=0x103){int ch=e.status&3;auto &p=parts[ch];p.program.set(e.a,e.b);p.update();if(e.a==34)coupling.seed(ch,p.program.v[34]);return;}
         if(e.status>=0xf0){coupling.midi(e.status,parts);return;}
         int ch=e.status&15, op=e.status&0xf0;
@@ -75,6 +82,7 @@ public:
             float tail=v->active?v->previous:0;
             *v=Voice{};v->active=v->gate=true;v->part=ch;v->note=e.a;v->age=++age;
             v->stolen=tail;v->engine=p.engine;
+            v->granular.seed(uint32_t(v->age)*0x9e3779b9u^uint32_t(p.program.v[34]+1)*0x85ebca6bu^uint32_t(ch+1));
             v->vel=e.b/127.f;v->freq=440.f*std::pow(2.f,(e.a-69)/12.f);
         }else if(op==0x80 || (op==0x90 && e.b==0)){
             // Release oldest held instance of this note, supporting repeated note-ons.
@@ -131,7 +139,17 @@ public:
                     else p.neural=NeuralState{};
                 }
             }
-            for(auto &p:parts)if(p.neural.active)p.neural.advance();
+            if((tick&255)==0)for(int c=0;c<4;c++){
+                auto &p=parts[c];bool used=false;
+                if(p.program.v[9]==8)for(int i=c*8;i<c*8+8;i++)if(voices[i].active&&voices[i].engine==6){used=true;break;}
+                if(used){
+                    int bank=p.program.v[39]==4?c:p.program.v[39];
+                    const auto &mem=memories[bank];
+                    p.imprint.target(analyzer.analyze(mem,unit(p.value[0]+.5f*mods[c][0]),unit(p.value[1]+.5f*mods[c][1])),
+                        bank,mem.version(),unit(p.value[3]+.5f*mods[c][3]));
+                }else p.imprint=ImprintState{};
+            }
+            for(auto &p:parts){if(p.neural.active)p.neural.advance();p.imprint.advance();}
             for(auto &v:voices){
                 if(!v.active)continue;
                 auto &p=parts[v.part];
@@ -185,6 +203,12 @@ public:
                     case 4:source=v.lattice.step(v.phase,inc,z,w,.35f+.65f*x);break;
                     case 5:source=v.lattice.oscillator(phase,inc,x,z,w);break;
                     case 6:source=p.neural.sample(phase,inc);break;
+                    case 7:{
+                        int bank=p.program.v[39]==4?v.part:p.program.v[39];
+                        source=v.granular.sample(memories[bank],bank,sr,v.freq*bend[v.part]/261.625565f,x,b,z,w,p.program.v[41]!=0);
+                        break;
+                    }
+                    case 8:source=p.imprint.sample(wrap(phase+.25f*(z-.5f)),inc);break;
                     default:source=sn(phase);break;
                     }
                     y=v.graph.process(source,aux,p.program.v[10],p.program.v[11],b,p.g,p.k,dcCoef);break;
@@ -194,6 +218,11 @@ public:
                 y+=v.stolen;v.stolen*=stealDecay;v.previous=y;
                 float pan=.2f+.2f*v.part;
                 l+=y*(1-pan);r+=y*pan;sum[v.part]+=y;
+            }
+            // All readers finish before any bank is written; same-sample recursion is impossible.
+            for(int c=0;c<4;c++)if(parts[c].program.v[38]){
+                int source=parts[c].program.v[42]==4?c:parts[c].program.v[42];
+                memories[c].capture(sum[source],parts[c].program.v[38],parts[c].program.v[40]/127.f,dcCoef);
             }
             coupling.end(sum,dcCoef);
             out[n*2]=.8f*std::tanh(l);out[n*2+1]=.8f*std::tanh(r);

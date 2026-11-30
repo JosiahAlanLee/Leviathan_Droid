@@ -25,7 +25,7 @@ final class PerformanceFile {
         if(raw.length<HEADER+4||raw[0]!='L'||raw[1]!='D'||raw[2]!='P'||raw[3]!='1')throw new IOException("Not an LDP1 performance");
         int schema=raw[4]&255,count=raw[5]&255;
         // Only known append-only schemas; new fields receive current defaults.
-        int expected=schema==1?25:schema==2?36:schema==3?37:schema==4?38:0;
+        int expected=schema==1?25:schema==2?36:schema==3?37:schema==4?38:schema==5?43:0;
         if(expected==0||count!=expected||count>Program.COUNT||raw.length!=HEADER+4*count+4)throw new IOException("Unsupported performance schema");
         ByteBuffer in=ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
         CRC32 crc=new CRC32();crc.update(raw,0,raw.length-4);
