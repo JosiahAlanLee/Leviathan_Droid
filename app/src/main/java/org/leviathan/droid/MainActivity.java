@@ -12,6 +12,18 @@ public final class MainActivity extends Activity {
     private boolean bound=false;
     private TextView status,midiStatus,performanceStatus,memoryStatus;
     private final TextView[] partLabels=new TextView[4];
+    private final LinearLayout[] cards=new LinearLayout[4];
+    private final ScopeView[] scopes=new ScopeView[4];
+    private final Button[] matrixRows=new Button[4];
+    private final java.util.ArrayList<String> toolNames=new java.util.ArrayList<>();
+    private final java.util.ArrayList<Runnable> toolActions=new java.util.ArrayList<>();
+    private final java.util.ArrayList<View> toolbarButtons=new java.util.ArrayList<>();
+    private LinearLayout panelRows,toolbar,diagnostics;
+    private LinearLayout statusLeft,statusRight;
+    private int panelColumns=0;
+    private float panelScale=1f;
+    private static final int[] PART_COLOR={0xff7bc2b6,0xff90a9e3,0xffd4ab78,0xffb49ad6};
+    private static final int INK=0xffdce9e7, MUTED=0xffa9c0be, BG=0xff121b1e, PANEL=0xff202d31;
     private final TextView[][] ccLabels=new TextView[4][4];
     private static final String[] CC_NAMES={"Alpha","Beta","Beat tremolo","Level"};
     private int displayedBank=0;
@@ -28,41 +40,54 @@ public final class MainActivity extends Activity {
     private final Runnable poll=new Runnable(){public void run(){refresh();ui.postDelayed(this,200);}};
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
-        LinearLayout root=new LinearLayout(this);root.setOrientation(1);
-        root.setPadding(24,24,24,24);
+        panelScale=PanelLayout.scale(getPreferences(MODE_PRIVATE).getInt("scaleIndex",1));
+        LinearLayout frame=new LinearLayout(this);frame.setOrientation(1);frame.setBackgroundColor(BG);
+        frame.setPadding(dp(10),dp(8),dp(10),dp(8));
         if(android.os.Build.VERSION.SDK_INT>=30){
-            root.setOnApplyWindowInsetsListener((v,insets)->{
-                android.graphics.Insets sys=insets.getInsets(WindowInsets.Type.systemBars());
-                v.setPadding(24+sys.left,24+sys.top,24+sys.right,24+sys.bottom);return insets;
+            frame.setOnApplyWindowInsetsListener((v,insets)->{
+                android.graphics.Insets sys=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                v.setPadding(dp(10)+sys.left,dp(8)+sys.top,dp(10)+sys.right,dp(8)+sys.bottom);
+                return insets;
             });
         }
-        scroll.addView(root);setContentView(scroll);
-        TextView title=new TextView(this);title.setText("LEVIATHAN / DROID");title.setTextSize(26);root.addView(title);
-        status=new TextView(this);root.addView(status);
-        midiStatus=new TextView(this);root.addView(midiStatus);
-        performanceStatus=new TextView(this);root.addView(performanceStatus);
-        memoryStatus=new TextView(this);root.addView(memoryStatus);
+        setContentView(frame);
+        TextView title=label("LEVIATHAN / DROID",22,INK);title.setTypeface(android.graphics.Typeface.MONOSPACE,1);frame.addView(title);
+        diagnostics=new LinearLayout(this);diagnostics.setOrientation(1);
+        statusLeft=new LinearLayout(this);statusLeft.setOrientation(1);
+        statusRight=new LinearLayout(this);statusRight.setOrientation(1);
+        status=label("",12,MUTED);statusLeft.addView(status);
+        midiStatus=label("",12,MUTED);statusRight.addView(midiStatus);
+        performanceStatus=label("",12,MUTED);statusRight.addView(performanceStatus);
+        memoryStatus=label("",12,MUTED);statusRight.addView(memoryStatus);
+        frame.addView(diagnostics);
+        toolbar=new LinearLayout(this);toolbar.setOrientation(1);frame.addView(toolbar);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(1);
+        scroll.addView(root);frame.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        panelRows=new LinearLayout(this);panelRows.setOrientation(1);root.addView(panelRows);
         if(saved!=null){pendingPatch=saved.getByteArray("pendingPatch");exportPatch=saved.getByteArray("exportPatch");displayedBank=saved.getInt("bank",0);}
-        button(root,"Start instrument",()->startForegroundService(new Intent(this,SynthService.class).setAction(SynthService.START)));
-        button(root,"Stop instrument",()->startService(new Intent(this,SynthService.class).setAction(SynthService.STOP)));
-        button(root,"Panic",()->{if(synth!=null)synth.panic();});
-        button(root,"Select MIDI source",()->{if(synth!=null)synth.chooseMidi(this);});
-        button(root,"Select audio output",()->{if(synth!=null)synth.chooseAudio(this);});
-        button(root,"Import 16-frame WAV",()->{
+        primary("Start",()->startForegroundService(new Intent(this,SynthService.class).setAction(SynthService.START)));
+        primary("Stop",()->startService(new Intent(this,SynthService.class).setAction(SynthService.STOP)));
+        primary("Panic",()->{if(synth!=null)synth.panic();});
+        tool("Select MIDI source",()->{if(synth!=null)synth.chooseMidi(this);});
+        tool("Select audio output",()->{if(synth!=null)synth.chooseAudio(this);});
+        tool("Audio performance / Bluetooth",()->{if(synth!=null)synth.chooseAudioSettings(this);});
+        tool("DSP diagnostics",()->{if(synth!=null)new android.app.AlertDialog.Builder(this).setTitle("DSP diagnostics").setMessage(synth.profileSummary()).setPositiveButton("Close",null).show();});
+        tool("Interface scale",()->chooseScale());
+        tool("Import 16-frame WAV",()->{
             Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(intent,OPEN_FRAMES);
         });
-        button(root,"Import neural decoder (.ldn)",()->{
+        tool("Import neural decoder (.ldn)",()->{
             Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(intent,OPEN_MODEL);
         });
-        button(root,"Restore factory decoder",()->{
+        tool("Restore factory decoder",()->{
             if(synth!=null)new android.app.AlertDialog.Builder(this).setMessage("Restore factory decoder? Running audio restarts.")
                 .setPositiveButton("Restore",(d,w)->{if(synth!=null)synth.factoryModel();})
                 .setNegativeButton("Cancel",null).show();
         });
-        button(root,"Coupled performances",()->{
+        tool("Coupled performances",()->{
             if(synth==null)return;
             new android.app.AlertDialog.Builder(this).setTitle("Load performance (clears notes)")
                 .setItems(CoupledPresets.NAMES,(d,i)->new android.app.AlertDialog.Builder(this)
@@ -70,19 +95,19 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("Load",(dd,w)->{if(synth!=null){synth.loadCoupledPreset(i);refresh();}})
                     .setNegativeButton("Cancel",null).show()).show();
         });
-        button(root,"Evolution lab",()->{if(synth!=null)evolutionDialog();});
-        button(root,"Performance banks (64 slots)",()->{if(synth!=null)bankDialog();});
-        button(root,"MIDI bank control",()->{
+        primary("Evolution",()->{if(synth!=null)evolutionDialog();});
+        primary("Banks",()->{if(synth!=null)bankDialog();});
+        tool("MIDI bank control",()->{
             if(synth==null)return;
             boolean next=!synth.remoteBank();
             new android.app.AlertDialog.Builder(this).setMessage(next?"Reserve MIDI channel 16 for bank/slot recall? This clears notes.":"Disable channel 16 bank control? This clears notes.")
                 .setPositiveButton(next?"Enable":"Disable",(d,w)->{if(synth!=null)synth.setRemoteBank(next);}).setNegativeButton("Cancel",null).show();
         });
-        button(root,"Import performance (.ldp)",()->{
+        tool("Import performance (.ldp)",()->{
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(i,OPEN_PATCH);
         });
-        button(root,"Export current performance (.ldp)",()->{
+        tool("Export current performance (.ldp)",()->{
             if(synth==null)return;
             try{
                 exportPatch=synth.exportPerformance();
@@ -91,31 +116,137 @@ public final class MainActivity extends Activity {
                 startActivityForResult(i,SAVE_PATCH);
             }catch(java.io.IOException e){toast(e.getMessage());}
         });
-        button(root,"Save performance",()->{if(synth!=null){if(synth.evolving())toast("Accept or cancel the evolution audition first");else{synth.save();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();}}});
+        primary("Save",()->{if(synth!=null){if(synth.evolving())toast("Accept or cancel the evolution audition first");else{synth.save();Toast.makeText(this,"Saved",Toast.LENGTH_SHORT).show();}}});
+        primary("Tools",()->showTools());
         for(int ch=0;ch<4;ch++){
             final int c=ch;
-            TextView label=new TextView(this);partLabels[ch]=label;label.setText("PART "+(ch+1)+" / MIDI CH "+(ch+1));label.setTextSize(18);root.addView(label);
-            Button select=new Button(this);engines[ch]=select;
-            select.setText(names[ch]);
+            LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(8),dp(8),dp(8),dp(8));
+            card.setBackgroundColor(PANEL);cards[c]=card;
+            TextView name=label("PART "+(c+1),15,PART_COLOR[c]);partLabels[c]=name;card.addView(name);
+            Button select=styledButton(names[c]);engines[c]=select;
             select.setOnClickListener(v->{
                 if(synth==null)return;
                 new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" engine")
                     .setItems(names,(dialog,pos)->{if(synth!=null){synth.edit(c,0,pos);synth.save();refresh();}}).show();
-            });root.addView(select);
-            button(root,"Program / macro matrix",()->{if(synth!=null)programDialog(c);});
-            button(root,"Coupling / registers",()->{if(synth!=null)couplingDialog(c);});
-            button(root,"Audio memory / resynthesis",()->{if(synth!=null)memoryDialog(c);});
-            button(root,"MIDI channel / learn",()->{if(synth!=null)midiDialog(c);});
-            slider(root,ch,0,"Alpha / CC16");slider(root,ch,1,"Beta / CC17");
-            slider(root,ch,2,"Beat tremolo / CC18");slider(root,ch,3,"Level / CC7");
-            Button test=new Button(this);test.setText("Hold to audition");
+            });card.addView(select);
+            ScopeView scope=new ScopeView(this,PART_COLOR[c]);scopes[c]=scope;
+            card.addView(scope,new LinearLayout.LayoutParams(-1,dp(66)));
+            slider(card,c,0,"Alpha / CC16");slider(card,c,1,"Beta / CC17");
+            slider(card,c,2,"Beat tremolo / CC18");slider(card,c,3,"Level / CC7");
+            LinearLayout row1=new LinearLayout(this);card.addView(row1);
+            compact(row1,"Program",()->{if(synth!=null)programDialog(c);});
+            compact(row1,"Coupling",()->{if(synth!=null)couplingDialog(c);});
+            LinearLayout row2=new LinearLayout(this);card.addView(row2);
+            compact(row2,"Memory",()->{if(synth!=null)memoryDialog(c);});
+            compact(row2,"MIDI",()->{if(synth!=null)midiDialog(c);});
+            Button test=styledButton("Hold to audition");
+            final boolean[] touchClick={false};
+            test.setOnClickListener(v->{
+                if(touchClick[0]||synth==null)return;
+                press(c);ui.postDelayed(()->release(c),220);
+            });
             test.setOnTouchListener((v,event)->{
-                int a=event.getActionMasked();
-                if(a==MotionEvent.ACTION_DOWN&&synth!=null){audition[c]=true;synth.send(0x90|c,48+c*5,100);}
-                if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){release(c);if(a==MotionEvent.ACTION_UP)v.performClick();}
+                int act=event.getActionMasked();
+                if(act==MotionEvent.ACTION_DOWN){press(c);return true;}
+                if(act==MotionEvent.ACTION_UP||act==MotionEvent.ACTION_CANCEL){
+                    release(c);
+                    if(act==MotionEvent.ACTION_UP){touchClick[0]=true;v.performClick();touchClick[0]=false;}
+                    return true;
+                }
                 return true;
-            });root.addView(test);
+            });
+            card.addView(test);
         }
+        TextView matrixTitle=label("MODULATION MATRIX / select a part to edit",15,INK);
+        matrixTitle.setPadding(0,dp(10),0,dp(4));root.addView(matrixTitle);
+        for(int c=0;c<4;c++){
+            final int part=c;Button row=styledButton("Part "+(c+1));
+            row.setAllCaps(false);row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+            row.setTextColor(PART_COLOR[c]);matrixRows[c]=row;root.addView(row);
+            row.setOnClickListener(v->{
+                if(synth==null)return;
+                new android.app.AlertDialog.Builder(this).setTitle("Part "+(part+1)+" modulation")
+                    .setItems(new String[]{"Macro matrix / program","Coupling / registers"},(d,i)->{if(i==0)programDialog(part);else couplingDialog(part);}).show();
+            });
+        }
+        LinearLayout bankStrip=new LinearLayout(this);root.addView(label("QUICK BANK ACCESS",14,INK));root.addView(bankStrip);
+        for(int i=0;i<4;i++){final int bank=i;compact(bankStrip,"Bank "+(i+1),()->{if(synth!=null){displayedBank=bank;slotDialog(bank);}});}
+        frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            int width=r-l-frame.getPaddingLeft()-frame.getPaddingRight();
+            if(width>0){int cols=PanelLayout.columns(width/getResources().getDisplayMetrics().density/panelScale);
+                if(cols!=panelColumns)frame.post(()->reflow(cols));}
+        });
+        reflow(PanelLayout.columns((getResources().getConfiguration().screenWidthDp-20)/panelScale));
+    }
+    private void chooseScale(){
+        String[] sizes={"85% compact","100% normal","125% large","150% extra large"};
+        new android.app.AlertDialog.Builder(this).setTitle("Interface scale")
+            .setSingleChoiceItems(sizes,getPreferences(MODE_PRIVATE).getInt("scaleIndex",1),(d,i)->{
+                getPreferences(MODE_PRIVATE).edit().putInt("scaleIndex",i).apply();d.dismiss();recreate();
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private int dp(float x){return Math.round(x*panelScale*getResources().getDisplayMetrics().density);}
+    private TextView label(String value,int size,int color){
+        TextView t=new TextView(this);t.setText(value);t.setTextSize(size*panelScale);t.setTextColor(color);return t;
+    }
+    private Button styledButton(String value){
+        Button b=new Button(this);b.setText(value);b.setAllCaps(false);b.setTextSize(12*panelScale);
+        b.setTextColor(INK);b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));b.setMinWidth(0);b.setMinimumWidth(0);
+        b.setPadding(dp(5),0,dp(5),0);
+        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff35484c));return b;
+    }
+    private void primary(String title,Runnable action){
+        Button b=styledButton(title);b.setOnClickListener(v->action.run());toolbarButtons.add(b);
+    }
+    private void tool(String title,Runnable action){toolNames.add(title);toolActions.add(action);}
+    private void showTools(){
+        new android.app.AlertDialog.Builder(this).setTitle("Instrument tools")
+            .setItems(toolNames.toArray(new String[0]),(d,i)->toolActions.get(i).run()).show();
+    }
+    private void compact(LinearLayout row,String title,Runnable action){
+        Button b=styledButton(title);b.setOnClickListener(v->action.run());row.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+    }
+    private void detach(View v){if(v.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)v.getParent()).removeView(v);}
+    private void reflow(int columns){
+        if(panelColumns==columns)return;
+        // Reparent existing controls, not a second activity or service.
+        for(int c=0;c<4;c++){release(c);detach(cards[c]);}
+        for(View b:toolbarButtons)detach(b);
+        detach(statusLeft);detach(statusRight);
+        panelRows.removeAllViews();toolbar.removeAllViews();diagnostics.removeAllViews();
+        panelColumns=columns;
+        diagnostics.setOrientation(columns==1?1:0);
+        if(columns==1){diagnostics.addView(statusLeft);diagnostics.addView(statusRight);}
+        else{diagnostics.addView(statusLeft,new LinearLayout.LayoutParams(0,-2,1));diagnostics.addView(statusRight,new LinearLayout.LayoutParams(0,-2,1));}
+        int buttonCount=columns==1?4:columns==2?4:7;
+        for(int start=0;start<toolbarButtons.size();start+=buttonCount){
+            LinearLayout row=new LinearLayout(this);toolbar.addView(row);
+            for(int i=start;i<Math.min(start+buttonCount,toolbarButtons.size());i++)row.addView(toolbarButtons.get(i),new LinearLayout.LayoutParams(0,-2,1));
+        }
+        for(int start=0;start<4;start+=columns){
+            LinearLayout row=new LinearLayout(this);panelRows.addView(row);
+            for(int c=start;c<Math.min(start+columns,4);c++){
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+                lp.setMargins(dp(3),dp(3),dp(3),dp(3));row.addView(cards[c],lp);
+            }
+        }
+    }
+    private void press(int c){
+        if(synth!=null&&!audition[c]){audition[c]=true;synth.send(0x90|c,48+c*5,100);}
+    }
+    private String matrixText(int c,int[] p){
+        StringBuilder b=new StringBuilder("P"+(c+1)+"   ");
+        for(int r=0;r<4;r++){
+            int k=13+3*r;if(p[k]==0)continue;
+            b.append(r<2?"A":"B").append("→").append(Program.DEST[p[k]]).append(" ").append(p[k+1]).append("…").append(p[k+2]).append("   ");
+        }
+        b.append("\n");
+        boolean active=false;
+        for(int r=0;r<2;r++){
+            int k=25+3*r;if(p[k]==0||p[k+1]==0)continue;active=true;
+            b.append(Program.MOD_SOURCE[p[k]]).append("→").append(Program.MOD_DEST[p[k+1]]).append(" ").append(p[k+2]-64).append("   ");
+        }
+        if(!active)b.append("Coupling off");return b.toString();
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void evolutionDialog(){
@@ -243,6 +374,7 @@ public final class MainActivity extends Activity {
         for(int k=5;k<=8;k++)programSlider(box,c,k,"Base "+Program.DEST[k-4],p[k]);
         selectProgram(box,c,9,"Source",Program.SOURCES,p[9]);
         programSlider(box,c,36,"Neural mix (0 = sine fallback)",p[36]);
+        programSlider(box,c,43,"Recurrent depth (source Recurrent spectrum)",p[43]);
         selectProgram(box,c,37,"Tremolo period",Program.TREMOLO,p[37]);
         selectProgram(box,c,10,"Shaper",Program.SHAPES,p[10]);
         selectProgram(box,c,11,"Filter",Program.FILTERS,p[11]);
@@ -368,27 +500,34 @@ public final class MainActivity extends Activity {
         catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
     }
     private void release(int c){if(audition[c]){audition[c]=false;if(synth!=null)synth.send(0x80|c,48+c*5,0);}}
+    private static void updateText(TextView v,String value){if(!android.text.TextUtils.equals(v.getText(),value))v.setText(value);}
     private void refresh(){
         if(synth==null){status.setText("Service connecting");return;}
-        status.setText(synth.status());midiStatus.setText(synth.midiStatus());performanceStatus.setText(synth.routingStatus()+(synth.evolving()?"\n"+synth.evolutionStatus():""));memoryStatus.setText(synth.memoryStatus());
+        updateText(status,synth.status());updateText(midiStatus,synth.midiStatus());updateText(performanceStatus,synth.routingStatus()+(synth.evolving()?"\n"+synth.evolutionStatus():""));updateText(memoryStatus,synth.memoryStatus());
+        boolean showScope=synth.scopeVisible();float[] trace=showScope?synth.scope():null;
         for(int c=0;c<4;c++){
             int[] p=synth.part(c);
-            engines[c].setText(names[p[0]]);
-            int ch=synth.channel(c);partLabels[c].setText("PART "+(c+1)+" / "+(ch==0?"MIDI off":ch==16&&synth.remoteBank()?"MIDI reserved":"MIDI CH "+ch));
-            for(int k=0;k<4;k++)ccLabels[c][k].setText(CC_NAMES[k]+" / CC"+synth.mappedCC(c,k));
-            for(int k=0;k<4;k++)if(!touching[c][k])sliders[c][k].setProgress(p[k+1]);
+            int visibility=showScope?View.VISIBLE:View.GONE;
+            if(scopes[c].getVisibility()!=visibility)scopes[c].setVisibility(visibility);
+            if(showScope)scopes[c].update(trace,c);updateText(matrixRows[c],matrixText(c,p));
+            updateText(engines[c],names[p[0]]+(p[0]==6?" / "+Program.SOURCES[p[9]]:""));
+            int ch=synth.channel(c);updateText(partLabels[c],"PART "+(c+1)+" / "+(ch==0?"MIDI off":ch==16&&synth.remoteBank()?"MIDI reserved":"MIDI CH "+ch));
+            for(int k=0;k<4;k++)updateText(ccLabels[c][k],CC_NAMES[k]+" · CC"+synth.mappedCC(c,k)+" · "+p[k+1]);
+            for(int k=0;k<4;k++)if(!touching[c][k]&&sliders[c][k].getProgress()!=p[k+1])sliders[c][k].setProgress(p[k+1]);
         }
     }
     private void button(LinearLayout root,String label,Runnable r){Button b=new Button(this);b.setText(label);b.setOnClickListener(v->r.run());root.addView(b);}
     private void slider(LinearLayout root,int c,int k,String name){
-        TextView l=new TextView(this);ccLabels[c][k]=l;l.setText(name);root.addView(l);
+        TextView l=label(name,12,MUTED);ccLabels[c][k]=l;root.addView(l);
         SeekBar bar=new SeekBar(this);bar.setMax(127);sliders[c][k]=bar;
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(PART_COLOR[c]));bar.setThumbTintList(android.content.res.ColorStateList.valueOf(PART_COLOR[c]));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int val,boolean user){if(user&&synth!=null)synth.edit(c,k+1,val);}
             public void onStartTrackingTouch(SeekBar b){touching[c][k]=true;}
             public void onStopTrackingTouch(SeekBar b){touching[c][k]=false;if(synth!=null)synth.save();}
-        });root.addView(bar);
+        });root.addView(bar,new LinearLayout.LayoutParams(-1,dp(38)));
     }
+    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(!focus)for(int c=0;c<4;c++)release(c);}
     @Override protected void onStart(){super.onStart();bound=bindService(new Intent(this,SynthService.class),conn,BIND_AUTO_CREATE);ui.post(poll);}
     @Override protected void onStop(){
         for(int c=0;c<4;c++)release(c);

@@ -91,7 +91,8 @@ public:
             auto &pr=p[i].program;
             if(clockModes[i]!=pr.v[32]){dyn[i].ticks=0;clockModes[i]=pr.v[32];}
             if(pr.v[32]==0){
-                float speed=.25f+31.75f*std::pow(pr.v[31]/127.f,2.f);
+                float speedControl=pr.v[31]/127.f;
+                float speed=.25f+31.75f*(speedControl*speedControl);
                 dyn[i].phase+=speed/rate;
                 if(dyn[i].phase>=1){dyn[i].phase-=1;dyn[i].step(pr,inputFor(pr,i));}
             }
