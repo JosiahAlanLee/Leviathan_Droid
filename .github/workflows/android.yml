@@ -30,6 +30,7 @@ jobs:
       - run: javac -d /tmp/ld-panel app/src/main/java/org/leviathan/droid/PanelLayout.java tests/PanelLayoutTest.java && java -cp /tmp/ld-panel org.leviathan.droid.PanelLayoutTest
       - run: javac -d /tmp/ld-policy app/src/main/java/org/leviathan/droid/AudioPolicy.java app/src/main/java/org/leviathan/droid/PanelLayout.java tests/AudioPolicyTest.java && java -cp /tmp/ld-policy org.leviathan.droid.AudioPolicyTest
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/engine_bench.cpp -o /tmp/ld-bench && /tmp/ld-bench
+      - run: c++ -std=c++17 -O2 -Wall -Wextra tests/output_test.cpp -o /tmp/ld-output && /tmp/ld-output
   apk:
     runs-on: ubuntu-latest
     steps:

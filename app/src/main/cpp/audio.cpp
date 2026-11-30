@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "output.hpp"
 #include <aaudio/AAudio.h>
 #include <jni.h>
 #include <atomic>
@@ -33,8 +34,27 @@ uint64_t recoveredSerial=0;
 unsigned renderGeneration=0;
 uint64_t sequence=0;
 int rate=48000;
+aaudio_format_t outputFormat=AAUDIO_FORMAT_PCM_FLOAT;
+ld::ReferenceTone reference;
+std::atomic<int> referenceCommand{-1};
+std::atomic<bool> referencePlaying{false};
+std::array<float,512> pcmScratch{};
 int64_t nowNs(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return int64_t(t.tv_sec)*1000000000LL+t.tv_nsec;}
-void clearAudio(unsigned g){pending.clear();synth->panic();renderGeneration=g;}
+void clearAudio(unsigned g){pending.clear();synth->panic();reference.stop();renderGeneration=g;}
+void renderSegment(void* data,int offset,int frames,bool test){
+    auto renderFloat=[&](float* out,int count){
+        if(test){reference.render(out,count);synth->advanceReferenceClock(count);}
+        else synth->render(out,count);
+    };
+    if(outputFormat==AAUDIO_FORMAT_PCM_FLOAT){renderFloat(static_cast<float*>(data)+2*offset,frames);return;}
+    auto* out=static_cast<int16_t*>(data)+2*offset;
+    while(frames>0){
+        int count=std::min(frames,256);
+        renderFloat(pcmScratch.data(),count);
+        ld::convertPcm16(pcmScratch.data(),out,2*count);
+        out+=2*count;frames-=count;
+    }
+}
 aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t frames){
     const int64_t start=nowNs();
     // Note generation only. Transport events have their own ring and heap,
@@ -64,19 +84,26 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
             recoveredSerial=serial;recoverClock=false;
         }
     }
-    auto* out=static_cast<float*>(data);
+    int cmd=referenceCommand.exchange(-1,std::memory_order_acq_rel);
+    if(cmd>=0){synth->panic();reference.start(cmd,rate);}
+    bool test=reference.active();
+    synth->setScopeCollection(scopeEnabled.load(std::memory_order_relaxed));
     int cursor=0;
     while(!pending.empty()||!clockPending.empty()){
         bool useClock=pending.empty()||(!clockPending.empty()&&ld::earlier(clockPending.top(),pending.top()));
         auto &next=useClock?clockPending.top():pending.top();
         int at=ld::frameOffset(next.ns,start,rate,frames);
         if(at>=frames)break;
-        if(at>cursor){synth->render(out+cursor*2,at-cursor);cursor=at;}
+        if(at>cursor){renderSegment(data,cursor,at-cursor,test);cursor=at;}
         auto event=useClock?clockPending.pop():pending.pop();
-        synth->timedEvent(event.event,event.ns);
+        if(!test||(event.event.status&0xf0)!=0x90||event.event.status>=0xf0)
+            synth->timedEvent(event.event,event.ns);
+        if(event.event.status==0xff||event.event.status==0xfc)reference.stop();
     }
-    if(cursor<frames)synth->render(out+cursor*2,frames-cursor);
-    if(scopeEnabled.load(std::memory_order_relaxed)&&synth->traceVersion()!=lastTraceVersion){
+    if(cursor<frames)renderSegment(data,cursor,frames-cursor,test);
+    referencePlaying.store(reference.active(),std::memory_order_relaxed);
+    if(test&&!reference.active())synth->panic();
+    if(!test&&scopeEnabled.load(std::memory_order_relaxed)&&synth->traceVersion()!=lastTraceVersion){
         traceRevision.fetch_add(1);
         for(int c=0;c<4;c++)for(int i=0;i<128;i++)traceData[c*128+i].store(int(synth->trace(c,i)*32767));
         traceRevision.fetch_add(1);lastTraceVersion=synth->traceVersion();
@@ -100,17 +127,19 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
 void error(AAudioStream*,void*,aaudio_result_t e){fault.store(e);}
 void stop(){
     if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
-    synth.reset();traceRevision.fetch_add(1);for(auto &x:traceData)x.store(0);traceRevision.fetch_add(1);lastTraceVersion=0;for(auto &c:memoryCounts)c.store(0);for(auto &c:voiceCounts)c.store(0);pending.clear();clockPending.clear();notes.reset();clocks.reset();overflow.store(false);clockOverflow.store(false);recoverClock=false;recoveredSerial=0;
+    synth.reset();reference.stop();referenceCommand.store(-1);referencePlaying.store(false);traceRevision.fetch_add(1);for(auto &x:traceData)x.store(0);traceRevision.fetch_add(1);lastTraceVersion=0;for(auto &c:memoryCounts)c.store(0);for(auto &c:voiceCounts)c.store(0);pending.clear();clockPending.clear();notes.reset();clocks.reset();overflow.store(false);clockOverflow.store(false);recoverClock=false;recoveredSerial=0;
     renderGeneration=generation.load();tempo.store(0);transport.store(0);
 }
 }
-extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNIEnv*,jclass,jint device,jint mode,jint bursts){
+extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNIEnv*,jclass,jint device,jint mode,jint bursts,jint format,jint requestedRate){
     stop();fault.store(0);dropped.store(0);peakLoad.store(0);deadlineMisses.store(0);elapsedNs.store(0);renderedFrames.store(0);callbackCount.store(0);
     AAudioStreamBuilder* b=nullptr;
     auto rc=AAudio_createStreamBuilder(&b);if(rc!=AAUDIO_OK)return rc;
     AAudioStreamBuilder_setDirection(b,AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setChannelCount(b,2);
-    AAudioStreamBuilder_setFormat(b,AAUDIO_FORMAT_PCM_FLOAT);
+    const auto wanted=format==1?AAUDIO_FORMAT_PCM_I16:AAUDIO_FORMAT_PCM_FLOAT;
+    AAudioStreamBuilder_setFormat(b,wanted);
+    if(requestedRate==44100||requestedRate==48000)AAudioStreamBuilder_setSampleRate(b,requestedRate);
     AAudioStreamBuilder_setPerformanceMode(b,mode==2?AAUDIO_PERFORMANCE_MODE_NONE:AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
     if(mode==2)AAudioStreamBuilder_setBufferCapacityInFrames(b,8192);
     AAudioStreamBuilder_setSharingMode(b,AAUDIO_SHARING_MODE_SHARED);
@@ -121,7 +150,8 @@ extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNI
     AAudioStreamBuilder_setErrorCallback(b,error,nullptr);
     rc=AAudioStreamBuilder_openStream(b,&stream);AAudioStreamBuilder_delete(b);
     if(rc!=AAUDIO_OK){stream=nullptr;return rc;}
-    if(AAudioStream_getFormat(stream)!=AAUDIO_FORMAT_PCM_FLOAT||AAudioStream_getChannelCount(stream)!=2){
+    outputFormat=AAudioStream_getFormat(stream);
+    if(outputFormat!=wanted||AAudioStream_getChannelCount(stream)!=2){
         stop();return AAUDIO_ERROR_INVALID_FORMAT;
     }
     if(device!=0&&AAudioStream_getDeviceId(stream)!=device){stop();return AAUDIO_ERROR_UNAVAILABLE;}
@@ -133,7 +163,7 @@ extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNI
     return rate;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_stop(JNIEnv*,jclass){stop();}
-extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_flush(JNIEnv*,jclass){generation.fetch_add(1,std::memory_order_acq_rel);}
+extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_flush(JNIEnv*,jclass){referenceCommand.store(0,std::memory_order_release);generation.fetch_add(1,std::memory_order_acq_rel);}
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_resetTransport(JNIEnv*,jclass){
     // Service teardown only, after stream close and MIDI disconnection.
     if(!stream)journal.reset(++sequence);
@@ -226,3 +256,11 @@ extern "C" JNIEXPORT jintArray JNICALL Java_org_leviathan_droid_NativeAudio_engi
     return result;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_setScopeEnabled(JNIEnv*,jclass,jboolean on){scopeEnabled.store(on!=0,std::memory_order_relaxed);}
+
+extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_format(JNIEnv*,jclass){
+    return stream?(outputFormat==AAUDIO_FORMAT_PCM_I16?1:outputFormat==AAUDIO_FORMAT_PCM_FLOAT?2:0):0;
+}
+extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_reference(JNIEnv*,jclass,jint mode){
+    if(stream&&mode>=0&&mode<=3)referenceCommand.store(mode,std::memory_order_release);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_referencePlaying(JNIEnv*,jclass){return referencePlaying.load()?JNI_TRUE:JNI_FALSE;}

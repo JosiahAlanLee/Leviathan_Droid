@@ -34,3 +34,5 @@ Host smoke tests:
 See docs/ROADMAP.md for design decisions and device acceptance checks.
 
 Transport continuity fix: [docs/TRANSPORT.md](docs/TRANSPORT.md) documents local flush versus real MIDI transport reset and mid-song recall regression tests.
+
+Wave 9.2: optimized native debug builds and USB PCM16/float, sample-rate and isolated reference-tone diagnostics. See [docs/MBOX.md](docs/MBOX.md).

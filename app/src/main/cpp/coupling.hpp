@@ -112,7 +112,7 @@ public:
     void end(const PartSignals& sum,float dcCoef){
         // Tap after note envelope/level; saturate and remove DC before delay.
         for(int i=0;i<4;i++){
-            float x=std::tanh(std::isfinite(sum[i])?2.f*sum[i]:0.f);
+            float x=sum[i]==0.f||!std::isfinite(sum[i])?0.f:std::tanh(2.f*sum[i]);
             float y=x-dc[i];dc[i]+=dcCoef*y;
             delay[cursor][i]=safeBipolar(y);
         }

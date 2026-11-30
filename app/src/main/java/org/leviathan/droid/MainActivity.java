@@ -71,7 +71,8 @@ public final class MainActivity extends Activity {
         primary("Panic",()->{if(synth!=null)synth.panic();});
         tool("Select MIDI source",()->{if(synth!=null)synth.chooseMidi(this);});
         tool("Select audio output",()->{if(synth!=null)synth.chooseAudio(this);});
-        tool("Audio performance / Bluetooth",()->{if(synth!=null)synth.chooseAudioSettings(this);});
+        tool("Audio performance / USB / Bluetooth",()->{if(synth!=null)synth.chooseAudioSettings(this);});
+        tool("USB reference / Mbox diagnostics",()->{if(synth!=null)synth.chooseUsbDiagnostics(this);});
         tool("DSP diagnostics",()->{if(synth!=null)new android.app.AlertDialog.Builder(this).setTitle("DSP diagnostics").setMessage(synth.profileSummary()).setPositiveButton("Close",null).show();});
         tool("Interface scale",()->chooseScale());
         tool("Import 16-frame WAV",()->{
