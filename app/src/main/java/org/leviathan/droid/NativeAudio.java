@@ -1,0 +1,15 @@
+package org.leviathan.droid;
+final class NativeAudio {
+    static { System.loadLibrary("leviathan"); }
+    static synchronized native int start(int device);
+    static synchronized native void stop();
+    static synchronized native void flush();
+    static synchronized native void send(int status,int a,int b,long timestamp);
+    static synchronized native int fault();
+    static synchronized native int xruns();
+    static synchronized native int device();
+    static synchronized native int bpm();
+    static synchronized native boolean running();
+    static synchronized native int dropped();
+    static synchronized native int bufferMicros();
+}

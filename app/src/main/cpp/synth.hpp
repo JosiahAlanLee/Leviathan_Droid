@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include "clock.hpp"
 
 namespace ld {
 constexpr float tau = 6.283185307179586f;
@@ -12,6 +13,7 @@ struct Event { int status, a, b; };
 struct Part {
     float alpha=.25f, beta=.35f, a=.25f,b=.35f, gain=.7f, bend=0;
     int engine=0;
+    float syncDepth=0,sync=0;
 };
 struct Voice {
     bool active=false, gate=false;
@@ -24,13 +26,20 @@ class Synth {
     std::array<Part,4> parts{};
     uint64_t age=0;
     float sr=48000;
+    MidiClock clock;
+    float clockGain=1;
 public:
     explicit Synth(float rate=48000):sr(rate) {
         for(int i=0;i<4;i++) parts[i].engine=i;
     }
     void panic(){for(auto &v:voices)v=Voice{};}
+    void resetClock(){clock.reset();}
+    int bpmMilli()const{return int(clock.bpm()*1000+.5);}
+    bool clockRunning()const{return clock.isRunning();}
+    void timedEvent(Event e,int64_t ns){clock.message(e.status,e.a,e.b,ns);event(e);}
     void event(Event e) {
         if(e.status==0xfc || e.status==0xff){panic();return;}
+        if(e.status>=0xf0)return;
         int ch=e.status&15, op=e.status&0xf0;
         if(ch>=4 || e.a<0 || e.a>127 || e.b<0 || e.b>127) return;
         auto &p=parts[ch];
@@ -56,8 +65,9 @@ public:
             if(e.a==16)p.alpha=e.b/127.f;
             if(e.a==17)p.beta=e.b/127.f;
             if(e.a==7)p.gain=e.b/127.f;
+            if(e.a==18)p.syncDepth=e.b/127.f;
             if(e.a==120 || e.a==123) for(auto &v:voices) if(v.part==ch){if(e.a==120)v=Voice{};else v.gate=false;}
-            if(e.a==121){p.alpha=.25f;p.beta=.35f;p.gain=.7f;p.bend=0;}
+            if(e.a==121){p.alpha=.25f;p.beta=.35f;p.gain=.7f;p.bend=0;p.syncDepth=0;}
         }else if(op==0xe0){
             p.bend=((e.a+128*e.b)-8192)/8192.f;
         }else if(op==0xc0){
@@ -72,7 +82,8 @@ public:
         for(int i=0;i<4;i++)bend[i]=std::pow(2.f,parts[i].bend/6.f);
         for(int n=0;n<frames;n++){
             float l=0,r=0;
-            for(auto &p:parts){p.a+=(p.alpha-p.a)*smooth;p.b+=(p.beta-p.b)*smooth;}
+            clockGain+=(clock.advance(1.0/sr)-clockGain)*smooth;
+            for(auto &p:parts){p.a+=(p.alpha-p.a)*smooth;p.b+=(p.beta-p.b)*smooth;p.sync+=(p.syncDepth-p.sync)*smooth;}
             for(auto &v:voices){
                 if(!v.active)continue;
                 auto &p=parts[v.part];
@@ -105,7 +116,7 @@ public:
                     y=std::sin(tau*v.phase+3.f*p.a*v.last+1.5f*p.b*std::sin(tau*v.mod));
                     v.last=y;break;
                 }}
-                y*=v.env*v.vel*p.gain*.10f;
+                y*=v.env*v.vel*p.gain*.10f*(1-p.sync*(1-clockGain));
                 float pan=.2f+.2f*v.part;
                 l+=y*(1-pan);r+=y*pan;
             }
