@@ -4,7 +4,7 @@ Wave 1: foreground prototype. Stock Android, four parts on channels 1–4, eight
 
 ## Next gates
 
-- Wave 2: foreground media playback service, audio route selection and reconnect, wake management, timestamps mapped to frame time, external MIDI clock estimator and sync modulation. Device verification: USB hub + PD + audio + DIN adapter; 30-minute run and unplug tests. Capture xruns, effective rate and measured note-to-audio latency. No root. No Internet permission.
+- Wave 2: foreground media playback service, audio route selection and reconnect, wake management, timestamped MIDI scheduler and clock modulation implemented. Hardware validation pending; see docs/WAVE2.md. No root. No Internet permission.
 - Wave 3: stable engine interface with patch schema/versioning and per-part macro matrix; import reusable Leviathan OTIS/OT2 and VAST components only after dependency/license review. Anti-aliased oscillators, click-free voice steal, smoother gains, bounded per-part CPU.
 - Wave 4: experimental graph: causal one-block feedback between parts, audio-rate modulation, nonlinear state-space oscillators, coupled resonator lattices, granular spectral memory and patch evolution with reproducible seeds. Explicit feedback gain limits, DC blocking and panic.
 - Wave 5: optional lightweight neural synthesis trained off-device. Compare ARM CPU inference and other available accelerators against deadline, battery and heat; native deterministic DSP fallback. No cloud inference required.

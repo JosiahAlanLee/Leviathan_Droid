@@ -25,7 +25,7 @@ final class MidiParser {
             if(count==0)first=b;
             count++;
             if(count==needed){
-                if(status<0xf0)sink.send(status,first,needed==2?b:0);
+                if(status<0xf0||status==0xf2)sink.send(status,first,needed==2?b:0);
                 if(status>=0xf0)status=0;
                 count=0;
             }

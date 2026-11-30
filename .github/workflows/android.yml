@@ -12,6 +12,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/synth_test.cpp -o /tmp/ld-test && /tmp/ld-test
+      - run: c++ -std=c++17 -O2 -Wall -Wextra tests/runtime_test.cpp -o /tmp/ld-runtime && /tmp/ld-runtime
       - run: javac -d /tmp/ld-java app/src/main/java/org/leviathan/droid/MidiParser.java tests/MidiParserTest.java && java -cp /tmp/ld-java org.leviathan.droid.MidiParserTest
   apk:
     runs-on: ubuntu-latest
