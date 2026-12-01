@@ -7,9 +7,11 @@ final class NativeAudio {
     static synchronized native float[] scope();
     static synchronized native void setModBusEnabled(boolean enabled);
     static synchronized native void setLanEnabled(boolean enabled);
-    static synchronized native void setLanInput(int word);
-    static synchronized native int lanWord(int register);
-    static synchronized native boolean modBus(float[] values);
+    static native void setLanInput(int word);
+    static native int lanWord(int register);
+    // Atomic snapshot readers/input only; all stream and producer operations
+    // retain the class monitor. These three methods never access stream.
+    static native boolean modBus(float[] values);
     static synchronized native int memoryFrames(int part);
     static synchronized native int deadlineMisses();
     static synchronized native int start(int device,int mode,int bursts,int format,int rate);
