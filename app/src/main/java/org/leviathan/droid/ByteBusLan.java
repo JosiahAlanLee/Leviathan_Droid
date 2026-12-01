@@ -1,0 +1,146 @@
+package org.leviathan.droid;
+
+import java.io.IOException;
+import java.net.*;
+import java.nio.*;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.function.IntConsumer;
+import java.util.function.IntUnaryOperator;
+import java.util.function.Consumer;
+
+/** ByteBus LAN v1: opt-in private IPv4 state transport. Socket worker only.
+ * Input values: -1 local/no alias, -2 remote selected but disconnected, 0..255 valid. */
+final class ByteBusLan {
+    static final int SIZE=40;
+    static final long LEASE=750_000_000L, PERIOD=40_000_000L;
+    static final class Frame {
+        final int word,stream;
+        final long session,seq,publications,micros;
+        Frame(int w,int st,long s,long q,long p,long t){word=w;stream=st;session=s;seq=q;publications=p;micros=t;}
+        byte[] encode(){
+            if(word< -1||word>255||stream<1||stream>65535||session<=0||seq<=0||publications<0||micros<0)
+                throw new IllegalArgumentException("Invalid ByteBus frame");
+            return ByteBuffer.allocate(SIZE).order(ByteOrder.LITTLE_ENDIAN)
+                .put(new byte[]{'B','B','L','1'}).put((byte)(word>=0?1:0)).put((byte)Math.max(word,0))
+                .putShort((short)stream).putLong(session).putLong(seq).putLong(publications).putLong(micros).array();
+        }
+        static Frame decode(byte[] raw,int len){
+            if(len!=SIZE||raw.length<len||raw[0]!='B'||raw[1]!='B'||raw[2]!='L'||raw[3]!='1')return null;
+            int flag=raw[4]&255,w=raw[5]&255;
+            if(flag>1||(flag==0&&w!=0))return null;
+            ByteBuffer b=ByteBuffer.wrap(raw,6,SIZE-6).order(ByteOrder.LITTLE_ENDIAN);
+            int stream=b.getShort()&65535;long session=b.getLong(),seq=b.getLong(),p=b.getLong(),t=b.getLong();
+            if(stream==0||session<=0||seq<=0||p<0||t<0)return null;
+            return new Frame(flag==1?w:-1,stream,session,seq,p,t);
+        }
+    }
+    static final class Receiver {
+        private Frame last;
+        private long at;
+        private final long[] retired=new long[64];
+        private int cursor;
+        boolean accept(Frame f,long now){
+            if(last!=null){
+                if(last.session==f.session){
+                    if(f.seq<=last.seq||f.publications<last.publications||f.micros<last.micros)return false;
+                }else{
+                    if(now-at<LEASE)return false;
+                    for(long old:retired)if(old==f.session)return false;
+                    retired[cursor++&63]=last.session;
+                }
+            }
+            last=f;at=now;return true;
+        }
+        int word(long now){return last!=null&&now-at<LEASE?last.word:-1;}
+    }
+    static InetSocketAddress endpoint(String s)throws IOException{
+        int colon=s.lastIndexOf(':');if(colon<1)throw new IOException("Expected private IPv4:port");
+        String[] fields=s.substring(0,colon).split("\\.",-1);if(fields.length!=4)throw new IOException("IPv4 required");
+        byte[] ip=new byte[4];
+        for(int i=0;i<4;i++){
+            if(!fields[i].matches("[0-9]{1,3}"))throw new IOException("Invalid IPv4");
+            int n=Integer.parseInt(fields[i]);if(n>255)throw new IOException("Invalid IPv4");ip[i]=(byte)n;
+        }
+        int a=ip[0]&255,b=ip[1]&255;
+        if(!(a==10||a==127||(a==172&&b>=16&&b<=31)||(a==192&&b==168)||(a==169&&b==254)))
+            throw new IOException("Private IPv4/loopback/link-local only");
+        String p=s.substring(colon+1);if(!p.matches("[0-9]{1,5}"))throw new IOException("Invalid port");
+        int port=Integer.parseInt(p);if(port<1||port>65535)throw new IOException("Invalid port");
+        return new InetSocketAddress(InetAddress.getByAddress(ip),port);
+    }
+    private final IntUnaryOperator source;
+    private final IntConsumer input;
+    private final Consumer<Boolean> enable;
+    private volatile Session active;
+    private volatile String status="Off";
+    private static final class Reading {
+        final int word;final long at;
+        Reading(int w,long t){word=w;at=t;}
+    }
+    private static final class Session {
+        final DatagramSocket socket;final InetSocketAddress peer;final int tx,rx,reg;final boolean internal,venom;
+        final long id,start=System.nanoTime();
+        volatile Reading reading=new Reading(-1,0);
+        Session(DatagramSocket socket,InetSocketAddress peer,int tx,int rx,int reg,boolean internal,boolean venom,long id){
+            this.socket=socket;this.peer=peer;this.tx=tx;this.rx=rx;this.reg=reg;this.internal=internal;this.venom=venom;this.id=id;
+        }
+        int word(){Reading r=reading;return System.nanoTime()-r.at<LEASE?r.word:-1;}
+    }
+    ByteBusLan(IntUnaryOperator source,IntConsumer input,Consumer<Boolean> enable){this.source=source;this.input=input;this.enable=enable;}
+    String status(){return status;}
+    boolean running(){return active!=null;}
+    int venomInput(){Session s=active;return s==null||!s.venom?-1:(s.word()<0?-2:s.word());}
+    synchronized void start(String local,String peer,int tx,int rx,int reg,boolean internal,boolean venom)throws IOException{
+        InetSocketAddress a=endpoint(local),b=endpoint(peer);
+        if(a.equals(b)||tx<1||tx>65535||rx<1||rx>65535||reg<0||reg>3)throw new IOException("Distinct endpoints, streams 1–65535, register 1–4 required");
+        stop();
+        DatagramSocket socket=new DatagramSocket(null);
+        try{socket.bind(a);socket.connect(b);socket.setSoTimeout(10);}
+        catch(IOException|RuntimeException e){socket.close();throw e;}
+        long id=new SecureRandom().nextLong()&Long.MAX_VALUE;if(id==0)id=1;
+        Session s=new Session(socket,b,tx,rx,reg,internal,venom,id);
+        active=s;enable.accept(true);input.accept(internal?-2:-1);status="Listening";
+        Thread worker=new Thread(()->loop(s),"ByteBusLAN");worker.setDaemon(true);worker.start();
+    }
+    synchronized void stop(){
+        Session old=active;active=null;
+        input.accept(-1);enable.accept(false);
+        if(old!=null)old.socket.close();status="Off";
+    }
+    private void received(Session s,int word,long now){
+        synchronized(this){
+            if(active!=s)return;
+            s.reading=new Reading(word,now);
+            if(s.internal)input.accept(word<0?-2:word);
+        }
+    }
+    private void loop(Session s){
+        Receiver receiver=new Receiver();long seq=0,next=0;int lastRx=-1;
+        byte[] bytes=new byte[SIZE+1];DatagramPacket incoming=new DatagramPacket(bytes,bytes.length);
+        try{
+            while(active==s){
+                long now=System.nanoTime();
+                if(now>=next){
+                    int local=source.applyAsInt(s.reg);
+                    byte[] out=new Frame(local,s.tx,s.id,++seq,0,Math.max(0,(now-s.start)/1000)).encode();
+                    try{s.socket.send(new DatagramPacket(out,out.length,s.peer));}catch(PortUnreachableException ignored){}
+                    next=now+PERIOD;
+                    if(active==s)status="TX "+format(local)+" / RX "+format(s.word());
+                }
+                try{
+                    incoming.setLength(bytes.length);s.socket.receive(incoming);
+                    Frame f=Frame.decode(bytes,incoming.getLength());
+                    long received=System.nanoTime();
+                    if(f!=null&&incoming.getSocketAddress().equals(s.peer)&&f.stream==s.rx&&receiver.accept(f,received)){
+                        lastRx=f.word;received(s,f.word,received);
+                    }
+                }catch(SocketTimeoutException|PortUnreachableException ignored){}
+                if(lastRx>=0&&receiver.word(System.nanoTime())<0){lastRx=-1;received(s,-1,System.nanoTime());}
+            }
+        }catch(IOException|RuntimeException e){
+            synchronized(this){if(active==s){stop();status="LAN stopped: "+e.getClass().getSimpleName();}}
+        }finally{s.socket.close();}
+    }
+    private static String format(int word){return word<0?"—":String.format(java.util.Locale.ROOT,"%02X",word);}
+}

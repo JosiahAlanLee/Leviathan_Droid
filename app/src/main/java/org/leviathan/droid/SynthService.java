@@ -28,6 +28,8 @@ public final class SynthService extends Service {
     private final IBinder binder=new LocalBinder();
     private MidiManager midi;
     private VenomBridge venom;
+    private ByteBusLan lan;
+    ByteBusLan lan(){return lan;}
     VenomBridge venom(){return venom;}
     private MidiDevice device;
     private MidiOutputPort port;
@@ -112,7 +114,8 @@ public final class SynthService extends Service {
         power=getSystemService(PowerManager.class);
         audio=getSystemService(AudioManager.class);
         midi=getSystemService(MidiManager.class);
-        venom=new VenomBridge(midi);
+        lan=new ByteBusLan(NativeAudio::lanWord,NativeAudio::setLanInput,NativeAudio::setLanEnabled);
+        venom=new VenomBridge(midi,lan);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -161,6 +164,7 @@ public final class SynthService extends Service {
     }
     private void end(){
         enabled=false;focused=false;
+        if(lan!=null)lan.stop();
         if(venom!=null)venom.panic();
         closeAudio();if(focusRequested&&audio!=null)audio.abandonAudioFocusRequest(focus);
         focusRequested=false;
@@ -676,7 +680,7 @@ public final class SynthService extends Service {
             "\n"+(b>0?String.format(java.util.Locale.US,"Clock %.1f BPM",b/1000.0):"Clock unlocked")+
             (NativeAudio.running()?" / running":" / stopped")+" | "+(buf>=0?String.format(java.util.Locale.US,"output queue %.1f ms",buf/1000.0):"output queue unavailable")+t;
     }
-    public String midiStatus(){return midiState;}
+    public String midiStatus(){return midiState+(lan!=null&&lan.running()?"\nByteBus LAN: "+lan.status():"");}
     @Override public void onDestroy(){
         destroyed=true;main.removeCallbacksAndMessages(null);end();save();
         if(midi!=null)midi.unregisterDeviceCallback(midiDevices);

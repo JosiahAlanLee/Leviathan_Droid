@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
         primary("Start",()->startForegroundService(new Intent(this,SynthService.class).setAction(SynthService.START)));
         primary("Stop",()->startService(new Intent(this,SynthService.class).setAction(SynthService.STOP)));
         primary("Panic",()->{if(synth!=null)synth.panic();});
+        tool("ByteBus LAN",()->{if(synth!=null)ByteBusLanDialog.show(this,synth.lan());});
         tool("Venom hybrid editor",()->{if(synth!=null)venomDialog();});
         tool("Select MIDI source",()->{if(synth!=null)synth.chooseMidi(this);});
         tool("Select audio output",()->{if(synth!=null)synth.chooseAudio(this);});

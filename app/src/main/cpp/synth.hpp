@@ -78,6 +78,7 @@ public:
     float trace(int part,int sample)const{return scope[part][(scopeCursor+unsigned(sample))%128];}
     size_t memoryCount(int part)const{return memories[std::clamp(part,0,3)].count();}
     uint8_t byteWord(int part)const{return coupling.word(part);}
+    void setLanWord(int word){coupling.setLanWord(word);}
     std::array<float,15> modBus()const{
         std::array<float,15> out{};
         // Maximum actual voice envelope per part (unipolar), delayed taps
