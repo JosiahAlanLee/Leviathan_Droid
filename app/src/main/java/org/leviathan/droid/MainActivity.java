@@ -33,10 +33,15 @@ public final class MainActivity extends Activity {
     private final boolean[] audition=new boolean[4];
     private final String[] names=Program.ENGINES;
     private static final int OPEN_FRAMES=77,OPEN_MODEL=78,OPEN_PATCH=79,SAVE_PATCH=80,OPEN_VENOM=81,SAVE_VENOM=82;
-    private byte[] exportVenom;
+    private byte[] exportVenom,pendingVenom;
+    private android.app.AlertDialog venomAlert;
+    private boolean restoreVenomDialog=false;
     private final ServiceConnection conn=new ServiceConnection(){
-        public void onServiceConnected(ComponentName name,IBinder b){synth=((SynthService.LocalBinder)b).get();applyFrames();applyModel();applyPatch();refresh();}
-        public void onServiceDisconnected(ComponentName name){synth=null;}
+        public void onServiceConnected(ComponentName name,IBinder b){
+            synth=((SynthService.LocalBinder)b).get();applyFrames();applyModel();applyPatch();applyVenom();refresh();
+            if(restoreVenomDialog){restoreVenomDialog=false;venomDialog();}
+        }
+        public void onServiceDisconnected(ComponentName name){suspendVenomDialog();synth=null;}
     };
     private final Runnable poll=new Runnable(){public void run(){refresh();ui.postDelayed(this,200);}};
     @Override public void onCreate(Bundle saved){
@@ -66,7 +71,7 @@ public final class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);
         scroll.addView(root);frame.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         panelRows=new LinearLayout(this);panelRows.setOrientation(1);root.addView(panelRows);
-        if(saved!=null){pendingPatch=saved.getByteArray("pendingPatch");exportPatch=saved.getByteArray("exportPatch");exportVenom=saved.getByteArray("exportVenom");displayedBank=saved.getInt("bank",0);}
+        if(saved!=null){pendingPatch=saved.getByteArray("pendingPatch");exportPatch=saved.getByteArray("exportPatch");exportVenom=saved.getByteArray("exportVenom");pendingVenom=saved.getByteArray("pendingVenom");restoreVenomDialog=saved.getBoolean("venomOpen",false);displayedBank=saved.getInt("bank",0);}
         primary("Start",()->startForegroundService(new Intent(this,SynthService.class).setAction(SynthService.START)));
         primary("Stop",()->startService(new Intent(this,SynthService.class).setAction(SynthService.STOP)));
         primary("Panic",()->{if(synth!=null)synth.panic();});
@@ -450,7 +455,19 @@ public final class MainActivity extends Activity {
         });box.addView(b);
     }
     private short[] pendingFrames;
+    // A stopped Activity must not keep a panel referencing a possibly
+    // destroyed service. Recreate it only after the next successful binding.
+    private void suspendVenomDialog(){
+        android.app.AlertDialog old=venomAlert;
+        if(old!=null){
+            restoreVenomDialog|=old.isShowing();
+            venomAlert=null;old.setOnDismissListener(null);old.dismiss();
+        }
+    }
     private void venomDialog(){
+        if(synth==null)return;
+        if(venomAlert!=null&&venomAlert.isShowing())return;
+        restoreVenomDialog=false;
         ScrollView scroll=new ScrollView(this);
         VenomPanelView panel=new VenomPanelView(this,synth.venom(),new VenomPanelView.Files(){
             public void importSyx(){startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),OPEN_VENOM);}
@@ -459,21 +476,26 @@ public final class MainActivity extends Activity {
                 startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"venom-single.syx"),SAVE_VENOM);
             }catch(java.io.IOException e){toast(e.getMessage());}}
         },panelScale);
-        scroll.addView(panel);new android.app.AlertDialog.Builder(this).setTitle("Hybrid Venom").setView(scroll).setPositiveButton("Close",null).show();
+        scroll.addView(panel);
+        android.app.AlertDialog alert=new android.app.AlertDialog.Builder(this).setTitle("Hybrid Venom").setView(scroll).setPositiveButton("Close",null).create();
+        venomAlert=alert;
+        alert.setOnDismissListener(d->{if(venomAlert==alert){venomAlert=null;restoreVenomDialog=false;}});
+        alert.show();
     }
     private byte[] pendingModel,pendingPatch,exportPatch;
-    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putByteArray("pendingPatch",pendingPatch);b.putByteArray("exportPatch",exportPatch);b.putByteArray("exportVenom",exportVenom);b.putInt("bank",displayedBank);}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putByteArray("pendingPatch",pendingPatch);b.putByteArray("exportPatch",exportPatch);b.putByteArray("exportVenom",exportVenom);b.putByteArray("pendingVenom",pendingVenom);b.putBoolean("venomOpen",restoreVenomDialog||(venomAlert!=null&&venomAlert.isShowing()));b.putInt("bank",displayedBank);}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(result!=RESULT_OK||data==null||data.getData()==null){if(request==SAVE_PATCH)exportPatch=null;if(request==SAVE_VENOM)exportVenom=null;return;}
         if(request==OPEN_VENOM){
-            if(synth==null){toast("Service disconnected; retry");return;}
             try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
                 if(in==null)throw new java.io.IOException("Cannot open SysEx");
                 byte[] b=new byte[239];int n=0;
                 while(n<b.length){int k=in.read(b,n,b.length-n);if(k<=0)throw new java.io.IOException("Truncated SysEx");n+=k;}
                 if(in.read()!=-1)throw new java.io.IOException("Expected one 239-byte Single buffer");
-                synth.venom().importPatch(b);toast("Imported locally; no hardware write");
+                // A document-picker result can arrive before onServiceConnected.
+                org.leviathan.venom.Protocol.readSingle(b);
+                pendingVenom=b;applyVenom();
             }catch(java.io.IOException e){toast(e.getMessage());}return;
         }
         if(request==SAVE_VENOM){
@@ -510,6 +532,12 @@ public final class MainActivity extends Activity {
             if(in==null)throw new java.io.IOException("Cannot open file");
             pendingFrames=FrameWav.read(in);applyFrames();
         }catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}
+    }
+    private void applyVenom(){
+        if(synth==null||pendingVenom==null)return;
+        byte[] raw=pendingVenom;pendingVenom=null;
+        try{synth.venom().importPatch(raw);toast("Imported locally; no hardware write");}
+        catch(java.io.IOException e){toast(e.getMessage());}
     }
     private void applyPatch(){
         if(synth==null||pendingPatch==null)return;
@@ -561,8 +589,13 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(!focus)for(int c=0;c<4;c++)release(c);}
     @Override protected void onStart(){super.onStart();bound=bindService(new Intent(this,SynthService.class),conn,BIND_AUTO_CREATE);ui.post(poll);}
     @Override protected void onStop(){
+        suspendVenomDialog();
         for(int c=0;c<4;c++)release(c);
         if(synth!=null)synth.save();ui.removeCallbacks(poll);
         if(bound){unbindService(conn);bound=false;}synth=null;super.onStop();
+    }
+    @Override protected void onDestroy(){
+        suspendVenomDialog();
+        super.onDestroy();
     }
 }

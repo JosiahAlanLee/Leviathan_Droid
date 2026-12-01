@@ -11,7 +11,7 @@ import java.util.List;
 
 public final class SynthService extends Service {
     static final String START="org.leviathan.droid.START", STOP="org.leviathan.droid.STOP";
-    private static final String CHANNEL="synth";
+    private static final String CHANNEL="synth", MIDI_OFF="OFF";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Object state=new Object();
     private final int[][] params=new int[4][Program.COUNT]; // engine, alpha, beta, sync depth, gain
@@ -347,7 +347,9 @@ public final class SynthService extends Service {
         @Override public void onDeviceRemoved(MidiDeviceInfo d){if(d.getId()==selectedId){disconnect();midiState="MIDI disconnected";autoConnect();}}
     };
     private void autoConnect(){
-        if(midi==null||selectedId!=-1||destroyed)return;
+        if(destroyed)return;
+        if(MIDI_OFF.equals(preferredMidi)){midiState="MIDI off (manual)";return;}
+        if(midi==null||selectedId!=-1)return;
         MidiDeviceInfo match=null;
         for(MidiDeviceInfo d:midi.getDevices()){
             if(preferredMidi.isEmpty()){
@@ -364,12 +366,14 @@ public final class SynthService extends Service {
         if(midi==null)return;
         ArrayList<MidiDeviceInfo> ds=new ArrayList<>();ArrayList<Integer> ps=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
         names.add("Automatic USB");
+        names.add("Off (manual disconnect)");
         for(MidiDeviceInfo d:midi.getDevices())for(MidiDeviceInfo.PortInfo p:d.getPorts())if(p.getType()==MidiDeviceInfo.PortInfo.TYPE_OUTPUT){
             ds.add(d);ps.add(p.getPortNumber());names.add(d.getProperties().getString(MidiDeviceInfo.PROPERTY_NAME,"MIDI")+" / "+p.getPortNumber());
         }
         new AlertDialog.Builder(host).setTitle("MIDI source").setItems(names.toArray(new String[0]),(dlg,i)->{
             if(i==0){preferredMidi="";preferredPort=0;disconnect();autoConnect();}
-            else{preferredMidi=midiKey(ds.get(i-1));preferredPort=ps.get(i-1);connect(ds.get(i-1),preferredPort);}
+            else if(i==1){preferredMidi=MIDI_OFF;preferredPort=0;disconnect();midiState="MIDI off (manual)";}
+            else{preferredMidi=midiKey(ds.get(i-2));preferredPort=ps.get(i-2);connect(ds.get(i-2),preferredPort);}
             prefs.edit().putString("midi",preferredMidi).putInt("port",preferredPort).apply();
         }).show();
     }
@@ -680,7 +684,18 @@ public final class SynthService extends Service {
             "\n"+(b>0?String.format(java.util.Locale.US,"Clock %.1f BPM",b/1000.0):"Clock unlocked")+
             (NativeAudio.running()?" / running":" / stopped")+" | "+(buf>=0?String.format(java.util.Locale.US,"output queue %.1f ms",buf/1000.0):"output queue unavailable")+t;
     }
-    public String midiStatus(){return midiState+(lan!=null&&lan.running()?"\nByteBus LAN: "+lan.status():"");}
+    public String midiStatus(){
+        String result=midiState+(lan!=null&&lan.running()?"\nByteBus LAN: "+lan.status():"");
+        VenomBridge.Snapshot v=venom==null?null:venom.snapshot();
+        if(v!=null&&v.armed&&selectedId!=-1){
+            int ch=v.channel+1;
+            synchronized(state){
+                if(routing.mask(ch,remoteBank)!=0)result+="\nVenom Ch "+ch+" also routed to Droid; isolate if MIDI is looped.";
+                else if(remoteBank&&ch==16)result+="\nVenom Ch 16 overlaps remote bank control if MIDI is looped.";
+            }
+        }
+        return result;
+    }
     @Override public void onDestroy(){
         destroyed=true;main.removeCallbacksAndMessages(null);end();save();
         if(midi!=null)midi.unregisterDeviceCallback(midiDevices);

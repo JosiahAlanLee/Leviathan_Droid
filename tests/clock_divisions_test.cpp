@@ -15,7 +15,8 @@ int main(){
     assert(c.tremolo(0)<1e-5);assert(c.tremolo(1)>.9999f);
     c.message(0xfc,0,0,t+610000000);for(int i=0;i<5;i++)assert(c.tremolo(i)==1);
     c.message(0xfb,0,0,t+620000000);assert(c.tremolo(0)<1e-5);
-    for(int i=0;i<1000;i++)c.advance(.001);for(int i=0;i<5;i++)assert(c.tremolo(i)==1);
+    for(int i=0;i<1000;i++)c.advance(.001);
+    for(int i=0;i<5;i++)assert(c.tremolo(i)==1);
     c.message(0xfa,0,0,t+2000000000);assert(c.barBeats()==0);
     std::cout<<"Clock division tests passed\n";
 }

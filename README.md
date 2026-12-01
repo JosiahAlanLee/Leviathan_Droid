@@ -1,6 +1,6 @@
-# Leviathan Droid — Wave 9.1 / stabilization
+# Leviathan Droid — Wave 10.1 / hybrid stabilization
 
-Four-part external-MIDI synthesizer for stock Android and Zaquencer. This is an instrument-runtime prototype; see hardware acceptance before live use. No tracker, network or root.
+Four-part external-MIDI synthesizer for stock Android and Zaquencer. This is an instrument-runtime prototype; see hardware acceptance before live use. No tracker or root. Optional ByteBus LAN is disabled by default.
 
 Open this project in Android Studio with JDK 17, SDK 35, NDK 27.0.12077973, CMake 3.22.1 and Gradle 8.9. Build with installed Gradle: gradle :app:assembleDebug. Install app/build/outputs/apk/debug/app-debug.apk. No Gradle wrapper is committed yet.
 
@@ -36,3 +36,5 @@ See docs/ROADMAP.md for design decisions and device acceptance checks.
 Transport continuity fix: [docs/TRANSPORT.md](docs/TRANSPORT.md) documents local flush versus real MIDI transport reset and mid-song recall regression tests.
 
 Wave 9.2: optimized native debug builds and USB PCM16/float, sample-rate and isolated reference-tone diagnostics. See [docs/MBOX.md](docs/MBOX.md).
+
+Wave 10 / 10.1: [hybrid Venom editor](docs/HYBRID_VENOM.md), [USB quirk backport](kernel/venom/README.md) and [ByteBus LAN](docs/BYTEBUS_LAN.md). Manual MIDI disconnect, bounded LFO/fine-tuning coupling and service-safe editor restoration.

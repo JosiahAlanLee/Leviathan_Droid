@@ -31,3 +31,5 @@ After application inspect git diff --check and git diff. Commit only the two rev
     python3 kernel/venom/test_apply_venom_quirks.py
 
 CI exercises temporary Git repos using exact hunk contexts and deliberately malformed entries. It does not compile an Android kernel, test a Pixel, or prove inclusion in any particular 6.1.193 release. Independently checked Android common android14-6.1 source contexts via repository mirror, but no complete caimito checkout or physical device was available.
+
+An external Wave 10 review supplied with the patch reported an applicability check against the November Pixel kernel revision 8d0115b07367 (6.1.172). We could not retrieve that exact source revision independently. This is a reported test result, not a verified kernel/firmware support claim; no device serial or build fingerprint is required in the public repository. Confirm both quirk entries against the exact installed source and test USB enumeration before flashing anything.
