@@ -16,6 +16,10 @@ std::atomic<int> peakLoad{0},deadlineMisses{0};
 std::atomic<uint64_t> elapsedNs{0},renderedFrames{0},callbackCount{0};
 std::array<std::atomic<int>,7> voiceCounts{};
 std::atomic<bool> scopeEnabled{true};
+std::atomic<bool> modBusEnabled{false};
+std::array<std::atomic<int>,15> modData{};
+std::atomic<unsigned> modRevision{0};
+std::atomic<int64_t> modTimestamp{0};
 std::array<std::atomic<int>,4> memoryCounts{};
 std::array<std::atomic<int>,512> traceData{};
 std::atomic<unsigned> traceRevision{0};
@@ -108,6 +112,12 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
         for(int c=0;c<4;c++)for(int i=0;i<128;i++)traceData[c*128+i].store(int(synth->trace(c,i)*32767));
         traceRevision.fetch_add(1);lastTraceVersion=synth->traceVersion();
     }
+    if(modBusEnabled.load(std::memory_order_relaxed)&&!test){
+        const auto bus=synth->modBus();
+        modRevision.fetch_add(1);
+        for(int i=0;i<15;i++)modData[i].store(int(ld::safeBipolar(bus[i])*32767));
+        modTimestamp.store(nowNs());modRevision.fetch_add(1);
+    }else modTimestamp.store(0);
     for(int c=0;c<4;c++)memoryCounts[c].store(int(synth->memoryCount(c)),std::memory_order_relaxed);
     tempo.store(synth->bpmMilli(),std::memory_order_relaxed);
     transport.store(synth->clockRunning()?1:0,std::memory_order_relaxed);
@@ -127,6 +137,7 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
 void error(AAudioStream*,void*,aaudio_result_t e){fault.store(e);}
 void stop(){
     if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
+    modTimestamp.store(0);
     synth.reset();reference.stop();referenceCommand.store(-1);referencePlaying.store(false);traceRevision.fetch_add(1);for(auto &x:traceData)x.store(0);traceRevision.fetch_add(1);lastTraceVersion=0;for(auto &c:memoryCounts)c.store(0);for(auto &c:voiceCounts)c.store(0);pending.clear();clockPending.clear();notes.reset();clocks.reset();overflow.store(false);clockOverflow.store(false);recoverClock=false;recoveredSerial=0;
     renderGeneration=generation.load();tempo.store(0);transport.store(0);
 }
@@ -264,3 +275,17 @@ extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_reference
     if(stream&&mode>=0&&mode<=3)referenceCommand.store(mode,std::memory_order_release);
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_referencePlaying(JNIEnv*,jclass){return referencePlaying.load()?JNI_TRUE:JNI_FALSE;}
+
+extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_setModBusEnabled(JNIEnv*,jclass,jboolean enabled){
+    modBusEnabled.store(enabled!=0);
+    if(!enabled)modTimestamp.store(0);
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_modBus(JNIEnv* env,jclass,jfloatArray out){
+    if(!out||env->GetArrayLength(out)!=15||!stream||!modBusEnabled.load()||fault.load()!=0)return JNI_FALSE;
+    const auto before=modRevision.load();if(before&1)return JNI_FALSE;
+    const auto stamp=modTimestamp.load();if(stamp<=0||nowNs()-stamp>250000000LL)return JNI_FALSE;
+    std::array<jfloat,15> values{};
+    for(int i=0;i<15;i++)values[i]=modData[i].load()/32767.f;
+    if(modRevision.load()!=before||modTimestamp.load()!=stamp)return JNI_FALSE;
+    env->SetFloatArrayRegion(out,0,15,values.data());return JNI_TRUE;
+}

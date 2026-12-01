@@ -78,6 +78,15 @@ public:
     float trace(int part,int sample)const{return scope[part][(scopeCursor+unsigned(sample))%128];}
     size_t memoryCount(int part)const{return memories[std::clamp(part,0,3)].count();}
     uint8_t byteWord(int part)const{return coupling.word(part);}
+    std::array<float,15> modBus()const{
+        std::array<float,15> out{};
+        // Maximum actual voice envelope per part (unipolar), delayed taps
+        // (bipolar), part-one dynamics and beat phase, then four registers.
+        for(const auto &v:voices)if(v.active)out[v.part]=std::max(out[v.part],v.env);
+        for(int i=0;i<4;i++)out[4+i]=coupling.delayed(i);
+        for(int i=0;i<7;i++)out[8+i]=coupling.externalSource(5+i);
+        return out;
+    }
     int bpmMilli()const{return int(clock.bpm()*1000+.5);}
     bool clockRunning()const{return clock.isRunning();}
     void timedEvent(Event e,int64_t ns){clock.message(e.status,e.a,e.b,ns);event(e);}

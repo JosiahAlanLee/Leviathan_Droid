@@ -1,18 +1,18 @@
 package org.leviathan.venom;
 import java.util.*;
-final class Parameters {
-    static final class Param{
-        final String label; final int address,max,min; final String[] options;
+public final class Parameters {
+    public static final class Param{
+        public final String label; public final int address,max,min; public final String[] options;
         Param(String label,int address,int min,int max,String[] options){
             this.label=label;this.address=address;this.min=min;this.max=max;this.options=options;
         }
-        int get(byte[] p){return address==106?((p[106]&127)*128+(p[107]&127)):p[address]&255;}
+        public int get(byte[] p){return address==106?((p[106]&127)*128+(p[107]&127)):p[address]&255;}
     }
     static Param p(String label,int a){return new Param(label,a,0,127,null);}
     static Param r(String label,int a,int min,int max){return new Param(label,a,min,max,null);}
     static Param e(String label,int a,String... options){return new Param(label,a,0,options.length-1,options);}
-    static final String[] SECTIONS={"Oscillators","Mixer / filter","Envelopes","LFOs","Matrix","Effects / voice"};
-    static List<Param> section(int index){
+    public static final String[] SECTIONS={"Oscillators","Mixer / filter","Envelopes","LFOs","Matrix","Effects / voice"};
+    public static List<Param> section(int index){
         List<Param> out=new ArrayList<>();
         switch(index){
         case 0:
@@ -60,11 +60,11 @@ final class Parameters {
         }
         return out;
     }
-    static boolean allowed(Param p,int v){
+    public static boolean allowed(Param p,int v){
         if(v<p.min||v>p.max)return false;
         return !(p.address>=68&&p.address<=83&&v>17&&v<64);
     }
-    static int safeValue(Param p,int v){
+    public static int safeValue(Param p,int v){
         v=Math.max(p.min,Math.min(p.max,v));
         if(p.address>=68&&p.address<=83&&v>17&&v<64)v=v<41?17:64;
         return v;

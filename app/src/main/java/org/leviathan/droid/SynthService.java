@@ -27,6 +27,8 @@ public final class SynthService extends Service {
     private String learnStatus="",performanceStatus="Current performance";
     private final IBinder binder=new LocalBinder();
     private MidiManager midi;
+    private VenomBridge venom;
+    VenomBridge venom(){return venom;}
     private MidiDevice device;
     private MidiOutputPort port;
     private AudioManager audio;
@@ -110,6 +112,7 @@ public final class SynthService extends Service {
         power=getSystemService(PowerManager.class);
         audio=getSystemService(AudioManager.class);
         midi=getSystemService(MidiManager.class);
+        venom=new VenomBridge(midi);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -158,6 +161,7 @@ public final class SynthService extends Service {
     }
     private void end(){
         enabled=false;focused=false;
+        if(venom!=null)venom.panic();
         closeAudio();if(focusRequested&&audio!=null)audio.abandonAudioFocusRequest(focus);
         focusRequested=false;
         if(wake!=null&&wake.isHeld())wake.release();wake=null;
@@ -492,7 +496,7 @@ public final class SynthService extends Service {
         for(int c=0;c<4;c++)b.append(String.format(java.util.Locale.US," %d=%.2f",c+1,NativeAudio.memoryFrames(c)/(double)rate));
         return b.toString();
     }
-    public void panic(){synchronized(state){cancelRecallLocked();NativeAudio.flush();}}
+    public void panic(){synchronized(state){cancelRecallLocked();NativeAudio.flush();}if(venom!=null)venom.panic();}
     public int[] part(int ch){synchronized(state){return params[ch].clone();}}
     public void edit(int ch,int k,int value){
         synchronized(state){
@@ -593,14 +597,14 @@ public final class SynthService extends Service {
         }
     }
     public byte[] exportPerformance()throws IOException{
-        synchronized(state){if(evolution!=null)throw new IOException("Accept or cancel the evolution audition first");return PerformanceFile.encode(params);}
+        synchronized(state){if(evolution!=null)throw new IOException("Accept or cancel the evolution audition first");return venom.encode(params);}
     }
     public boolean occupied(int bank,int slot){return prefs.contains(PerformanceFile.key(bank,slot));}
     public void storeSlot(int bank,int slot)throws IOException{
         synchronized(state){
             if(evolution!=null)throw new IOException("Accept or cancel the evolution audition first");
             String key=PerformanceFile.key(bank,slot);
-            String data=android.util.Base64.encodeToString(PerformanceFile.encode(params),android.util.Base64.NO_WRAP);
+            String data=android.util.Base64.encodeToString(venom.encode(params),android.util.Base64.NO_WRAP);
             if(!prefs.edit().putString(key,data).commit())throw new IOException("Could not persist slot");
             performanceStatus="Stored bank "+(bank+1)+" / "+(slot+1);
         }
@@ -612,13 +616,13 @@ public final class SynthService extends Service {
             byte[] raw;
             try{raw=android.util.Base64.decode(data,android.util.Base64.DEFAULT);}
             catch(IllegalArgumentException e){throw new IOException("Corrupt slot",e);}
-            applyPerformance(PerformanceFile.decode(raw));
+            PerformanceFile.Hybrid next=PerformanceFile.decodeHybrid(raw);applyPerformance(next.parts);venom.recall(next);
             performanceStatus="Bank "+(bank+1)+" / "+(slot+1);
         }
     }
     public void importPerformance(byte[] raw)throws IOException{
-        int[][] next=PerformanceFile.decode(raw);
-        synchronized(state){applyPerformance(next);performanceStatus="Imported performance";}
+        PerformanceFile.Hybrid next=PerformanceFile.decodeHybrid(raw);
+        synchronized(state){applyPerformance(next.parts);venom.recall(next);performanceStatus="Imported performance";}
     }
     private void applyPerformance(int[][] next){
         // Called only on main. Stop/reopen avoids partial patch application and
@@ -677,6 +681,6 @@ public final class SynthService extends Service {
         destroyed=true;main.removeCallbacksAndMessages(null);end();save();
         if(midi!=null)midi.unregisterDeviceCallback(midiDevices);
         if(audio!=null)audio.unregisterAudioDeviceCallback(audioDevices);
-        disconnect();NativeAudio.resetTransport();super.onDestroy();
+        disconnect();if(venom!=null)venom.shutdown();NativeAudio.resetTransport();super.onDestroy();
     }
 }

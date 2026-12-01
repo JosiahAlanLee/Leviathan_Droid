@@ -32,7 +32,8 @@ public final class MainActivity extends Activity {
     private final boolean[][] touching=new boolean[4][4];
     private final boolean[] audition=new boolean[4];
     private final String[] names=Program.ENGINES;
-    private static final int OPEN_FRAMES=77,OPEN_MODEL=78,OPEN_PATCH=79,SAVE_PATCH=80;
+    private static final int OPEN_FRAMES=77,OPEN_MODEL=78,OPEN_PATCH=79,SAVE_PATCH=80,OPEN_VENOM=81,SAVE_VENOM=82;
+    private byte[] exportVenom;
     private final ServiceConnection conn=new ServiceConnection(){
         public void onServiceConnected(ComponentName name,IBinder b){synth=((SynthService.LocalBinder)b).get();applyFrames();applyModel();applyPatch();refresh();}
         public void onServiceDisconnected(ComponentName name){synth=null;}
@@ -65,10 +66,11 @@ public final class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);
         scroll.addView(root);frame.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         panelRows=new LinearLayout(this);panelRows.setOrientation(1);root.addView(panelRows);
-        if(saved!=null){pendingPatch=saved.getByteArray("pendingPatch");exportPatch=saved.getByteArray("exportPatch");displayedBank=saved.getInt("bank",0);}
+        if(saved!=null){pendingPatch=saved.getByteArray("pendingPatch");exportPatch=saved.getByteArray("exportPatch");exportVenom=saved.getByteArray("exportVenom");displayedBank=saved.getInt("bank",0);}
         primary("Start",()->startForegroundService(new Intent(this,SynthService.class).setAction(SynthService.START)));
         primary("Stop",()->startService(new Intent(this,SynthService.class).setAction(SynthService.STOP)));
         primary("Panic",()->{if(synth!=null)synth.panic();});
+        tool("Venom hybrid editor",()->{if(synth!=null)venomDialog();});
         tool("Select MIDI source",()->{if(synth!=null)synth.chooseMidi(this);});
         tool("Select audio output",()->{if(synth!=null)synth.chooseAudio(this);});
         tool("Audio performance / USB / Bluetooth",()->{if(synth!=null)synth.chooseAudioSettings(this);});
@@ -447,11 +449,38 @@ public final class MainActivity extends Activity {
         });box.addView(b);
     }
     private short[] pendingFrames;
+    private void venomDialog(){
+        ScrollView scroll=new ScrollView(this);
+        VenomPanelView panel=new VenomPanelView(this,synth.venom(),new VenomPanelView.Files(){
+            public void importSyx(){startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),OPEN_VENOM);}
+            public void exportSyx(){try{
+                if(synth==null)return;exportVenom=synth.venom().exportPatch();
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"venom-single.syx"),SAVE_VENOM);
+            }catch(java.io.IOException e){toast(e.getMessage());}}
+        },panelScale);
+        scroll.addView(panel);new android.app.AlertDialog.Builder(this).setTitle("Hybrid Venom").setView(scroll).setPositiveButton("Close",null).show();
+    }
     private byte[] pendingModel,pendingPatch,exportPatch;
-    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putByteArray("pendingPatch",pendingPatch);b.putByteArray("exportPatch",exportPatch);b.putInt("bank",displayedBank);}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putByteArray("pendingPatch",pendingPatch);b.putByteArray("exportPatch",exportPatch);b.putByteArray("exportVenom",exportVenom);b.putInt("bank",displayedBank);}
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(result!=RESULT_OK||data==null||data.getData()==null){if(request==SAVE_PATCH)exportPatch=null;return;}
+        if(result!=RESULT_OK||data==null||data.getData()==null){if(request==SAVE_PATCH)exportPatch=null;if(request==SAVE_VENOM)exportVenom=null;return;}
+        if(request==OPEN_VENOM){
+            if(synth==null){toast("Service disconnected; retry");return;}
+            try(java.io.InputStream in=getContentResolver().openInputStream(data.getData())){
+                if(in==null)throw new java.io.IOException("Cannot open SysEx");
+                byte[] b=new byte[239];int n=0;
+                while(n<b.length){int k=in.read(b,n,b.length-n);if(k<=0)throw new java.io.IOException("Truncated SysEx");n+=k;}
+                if(in.read()!=-1)throw new java.io.IOException("Expected one 239-byte Single buffer");
+                synth.venom().importPatch(b);toast("Imported locally; no hardware write");
+            }catch(java.io.IOException e){toast(e.getMessage());}return;
+        }
+        if(request==SAVE_VENOM){
+            byte[] raw=exportVenom;exportVenom=null;if(raw==null){toast("Export snapshot lost; retry");return;}
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
+                if(out==null)throw new java.io.IOException("Cannot write SysEx");out.write(raw);toast("Venom Single exported");
+            }catch(java.io.IOException e){toast(e.getMessage());}return;
+        }
         if(request==SAVE_PATCH){
             byte[] raw=exportPatch;exportPatch=null;
             if(raw==null){toast("Export snapshot lost; retry");return;}
