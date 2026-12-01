@@ -21,7 +21,9 @@ int main(){
         double e=0;int crossings=0;float prior=0;
         for(int i=0;i<frames;i++){
             float l=x[2*i],r=x[2*i+1];assert(std::abs(l)<=.063096f&&std::abs(r)<=.063096f);
-            if(mode==2)assert(r==0);if(mode==3)assert(l==0);if(mode==1)assert(l==r);
+            if(mode==2)assert(r==0);
+            if(mode==3)assert(l==0);
+            if(mode==1)assert(l==r);
             float v=mode==3?r:l;e+=v*v;
             if(i>=rate&&i<2*rate&&prior<=0&&v>0)++crossings;
             prior=v;

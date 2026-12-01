@@ -14,7 +14,7 @@ final class VenomBridge {
     static final String[] SOURCES={"Off","Part 1 envelope","Part 2 envelope","Part 3 envelope","Part 4 envelope",
         "Part 1 tap","Part 2 tap","Part 3 tap","Part 4 tap","Part 1 logistic","Part 1 random","Beat LFO","Register 1","Register 2","Register 3","Register 4"};
     static final String[] TARGETS={"Cutoff (14-bit)","Resonance","External input","FM","Ring mod","Waveshape",
-        "Osc 2 coarse/fine","Osc 3 coarse/fine","LFO 1 rate","LFO 2 rate","Env 1 decay","Env 2 decay","Aux 1 send","Aux 2 send","Matrix 1 depth","Matrix 2 depth"};
+        "Osc 2 fine tune","Osc 3 fine tune","LFO 1 rate","LFO 2 rate","Env 1 decay","Env 2 decay","Aux 1 send","Aux 2 send","Matrix 1 depth","Matrix 2 depth"};
     private final MidiManager midi;
     private final ByteBusLan lan;
     private final HandlerThread thread=new HandlerThread("VenomTX");
