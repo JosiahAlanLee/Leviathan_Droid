@@ -48,6 +48,7 @@ class Coupling {
     std::array<std::array<float,2>,4> depth{};
     bool transport=false;
     float clockPhase=0;
+    int lanWord=-1; // -1 local, -2 selected remote unavailable
     static float source(int s,int part,const PartSignals& audio,const std::array<Dynamics,4>& d,float clock){
         if(s>=1&&s<=4)return audio[s-1];
         if(s==5)return 2*d[part].chaos-1;
@@ -63,6 +64,7 @@ public:
     Coupling(){reset();}
     void clearFeedback(){delay={};tap={};dc={};cursor=0;depth={};}
     void resumeTransport(bool running){transport=running;}
+    void setLanWord(int word){lanWord=word>=-2&&word<=255?word:-2;}
     void reset(){
         clearFeedback();transport=false;clockPhase=0;clockModes={};
         for(int i=0;i<4;i++)dyn[i].reset(seeds[i],i);
@@ -104,7 +106,8 @@ public:
             float target=s&&dest?bipolar(p[i].program.v[k+2]):0;
             depth[i][r]+=(target-depth[i][r])*slew;
             if(!s||!dest)continue;
-            out[i][dest-1]+=depth[i][r]*source(s,i,tap,dyn,clockPhase);
+            float value=s==11&&lanWord!=-1?(lanWord>=0?lanWord/127.5f-1.f:0.f):source(s,i,tap,dyn,clockPhase);
+            out[i][dest-1]+=depth[i][r]*value;
         }
         for(auto &row:out)for(auto &x:row)x=safeBipolar(x);
         return out;

@@ -17,6 +17,10 @@ std::atomic<uint64_t> elapsedNs{0},renderedFrames{0},callbackCount{0};
 std::array<std::atomic<int>,7> voiceCounts{};
 std::atomic<bool> scopeEnabled{true};
 std::atomic<bool> modBusEnabled{false};
+std::atomic<bool> lanEnabled{false};
+std::atomic<uint64_t> lanInput{0}; // monotonic ms << 9 | code: 0 local, 1 absent, 2..257 word
+std::atomic<uint32_t> lanWords{0};
+std::atomic<int64_t> lanStamp{0};
 std::array<std::atomic<int>,15> modData{};
 std::atomic<unsigned> modRevision{0};
 std::atomic<int64_t> modTimestamp{0};
@@ -91,6 +95,11 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
     int cmd=referenceCommand.exchange(-1,std::memory_order_acq_rel);
     if(cmd>=0){synth->panic();reference.start(cmd,rate);}
     bool test=reference.active();
+    const auto lan=lanInput.load(std::memory_order_acquire);
+    const unsigned code=unsigned(lan&511);
+    const uint64_t ms=uint64_t(start/1000000);
+    const bool fresh=ms>=(lan>>9)&&ms-(lan>>9)<750;
+    synth->setLanWord(code==0?-1:(code>=2&&code<=257&&fresh?int(code-2):-2));
     synth->setScopeCollection(scopeEnabled.load(std::memory_order_relaxed));
     int cursor=0;
     while(!pending.empty()||!clockPending.empty()){
@@ -112,6 +121,10 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
         for(int c=0;c<4;c++)for(int i=0;i<128;i++)traceData[c*128+i].store(int(synth->trace(c,i)*32767));
         traceRevision.fetch_add(1);lastTraceVersion=synth->traceVersion();
     }
+    if(lanEnabled.load(std::memory_order_relaxed)&&!test){
+        uint32_t word=0;for(int i=0;i<4;i++)word|=uint32_t(synth->byteWord(i))<<(8*i);
+        lanWords.store(word,std::memory_order_relaxed);lanStamp.store(nowNs(),std::memory_order_release);
+    }else lanStamp.store(0,std::memory_order_release);
     if(modBusEnabled.load(std::memory_order_relaxed)&&!test){
         const auto bus=synth->modBus();
         modRevision.fetch_add(1);
@@ -137,7 +150,7 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
 void error(AAudioStream*,void*,aaudio_result_t e){fault.store(e);}
 void stop(){
     if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
-    modTimestamp.store(0);
+    modTimestamp.store(0);lanStamp.store(0);
     synth.reset();reference.stop();referenceCommand.store(-1);referencePlaying.store(false);traceRevision.fetch_add(1);for(auto &x:traceData)x.store(0);traceRevision.fetch_add(1);lastTraceVersion=0;for(auto &c:memoryCounts)c.store(0);for(auto &c:voiceCounts)c.store(0);pending.clear();clockPending.clear();notes.reset();clocks.reset();overflow.store(false);clockOverflow.store(false);recoverClock=false;recoveredSerial=0;
     renderGeneration=generation.load();tempo.store(0);transport.store(0);
 }
@@ -288,4 +301,18 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_modBu
     for(int i=0;i<15;i++)values[i]=modData[i].load()/32767.f;
     if(modRevision.load()!=before||modTimestamp.load()!=stamp)return JNI_FALSE;
     env->SetFloatArrayRegion(out,0,15,values.data());return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_setLanEnabled(JNIEnv*,jclass,jboolean enabled){
+    lanEnabled.store(enabled!=0);lanStamp.store(0);
+}
+extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_setLanInput(JNIEnv*,jclass,jint word){
+    unsigned code=word==-1?0:word>=0&&word<=255?unsigned(word+2):1;
+    lanInput.store((uint64_t(nowNs()/1000000)<<9)|code,std::memory_order_release);
+}
+extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_lanWord(JNIEnv*,jclass,jint reg){
+    if(reg<0||reg>3||!stream||!lanEnabled.load()||fault.load()!=0)return -1;
+    auto stamp=lanStamp.load(std::memory_order_acquire);
+    if(stamp<=0||nowNs()-stamp>250000000LL)return -1;
+    return jint((lanWords.load(std::memory_order_relaxed)>>(8*reg))&255);
 }

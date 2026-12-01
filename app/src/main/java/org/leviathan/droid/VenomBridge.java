@@ -16,6 +16,7 @@ final class VenomBridge {
     static final String[] TARGETS={"Cutoff (14-bit)","Resonance","External input","FM","Ring mod","Waveshape",
         "Osc 2 coarse/fine","Osc 3 coarse/fine","LFO 1 rate","LFO 2 rate","Env 1 decay","Env 2 decay","Aux 1 send","Aux 2 send","Matrix 1 depth","Matrix 2 depth"};
     private final MidiManager midi;
+    private final ByteBusLan lan;
     private final HandlerThread thread=new HandlerThread("VenomTX");
     private final Handler worker;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -39,7 +40,7 @@ final class VenomBridge {
         }
     }
     private volatile Snapshot published;
-    VenomBridge(MidiManager m){midi=m;thread.start();worker=new Handler(thread.getLooper());publish();if(midi!=null)midi.registerDeviceCallback(devices,worker);}
+    VenomBridge(MidiManager m,ByteBusLan link){midi=m;lan=link;thread.start();worker=new Handler(thread.getLooper());publish();if(midi!=null)midi.registerDeviceCallback(devices,worker);}
     Snapshot snapshot(){return published;}
     private void publish(){published=new Snapshot(patch,routes,channel,verified,armed,tx!=null&&rx!=null,drone>=0,status+" | TX "+(txName.isEmpty()?"—":txName)+" | RX "+(rxName.isEmpty()?"—":rxName));}
     private void say(String s){status=s;publish();}
@@ -165,7 +166,11 @@ final class VenomBridge {
     });}
     private final Runnable tick=new Runnable(){public void run(){
         if(!armed||!verified||patch==null||tx==null)return;
-        if(NativeAudio.modBus(bus)){
+        boolean local=NativeAudio.modBus(bus);
+        if(!local)Arrays.fill(bus,Float.NaN);
+        int network=lan.venomInput();
+        if(network!=-1)bus[14]=network>=0?network/127.5f-1f:Float.NaN;
+        if(local||network>=0){
             int n=mod.compute(bus,routes,patch,channel,packet);if(n>0&&!send(packet,n))return;
         }else {int n=mod.restore(patch,channel,packet);if(n>0&&!send(packet,n))return;}
         if(armed)worker.postDelayed(this,40); // max 25 Hz; no SysEx/CC interleaving
