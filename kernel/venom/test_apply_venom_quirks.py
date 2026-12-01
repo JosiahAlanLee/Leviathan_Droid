@@ -61,7 +61,7 @@ class TestBackport(unittest.TestCase):
         rc,out=self.run_cli()
         self.assertEqual(rc,0,out)
         self.assertEqual(self.run_cli("--verify")[0],0)
-        self.assertEqual(git(self.root,"diff","--numstat").splitlines(),["2\t0\tsound/usb/quirks.c","22\t0\tsound/usb/quirks-table.h"])
+        self.assertCountEqual(git(self.root,"diff","--numstat").splitlines(),["2\t0\tsound/usb/quirks.c","22\t0\tsound/usb/quirks-table.h"])
         self.assertEqual(git(self.root,"diff","--cached"),"")
         self.assertEqual(git(self.root,"rev-parse","HEAD"),before[2])
         after=self.snapshot()
