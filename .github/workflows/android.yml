@@ -25,6 +25,7 @@ jobs:
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/clock_divisions_test.cpp -o /tmp/ld-clockdiv && /tmp/ld-clockdiv
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/memory_test.cpp -o /tmp/ld-memory && /tmp/ld-memory
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/transport_test.cpp -o /tmp/ld-transport && /tmp/ld-transport
+      - run: c++ -std=c++17 -O2 -Wall -Wextra -pthread tests/snapshot_mailbox_test.cpp -o /tmp/ld-mailbox && /tmp/ld-mailbox
       - run: javac -d /tmp/ld-evolution app/src/main/java/org/leviathan/droid/Program.java app/src/main/java/org/leviathan/droid/PerformanceFile.java app/src/main/java/org/leviathan/droid/Evolution.java tests/EvolutionTest.java && java -cp /tmp/ld-evolution org.leviathan.droid.EvolutionTest
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/recurrent_test.cpp -o /tmp/ld-recurrent && /tmp/ld-recurrent
       - run: javac -d /tmp/ld-venom app/src/main/java/org/leviathan/droid/{Program,PerformanceFile,Modulation}.java venom-editor/app/src/main/java/org/leviathan/venom/Protocol.java tests/VenomHybridTest.java && java -cp /tmp/ld-venom org.leviathan.droid.VenomHybridTest

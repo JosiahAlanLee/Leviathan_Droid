@@ -1,5 +1,6 @@
 #include "transport.hpp"
 #include "output.hpp"
+#include "snapshot_mailbox.hpp"
 #include <aaudio/AAudio.h>
 #include <jni.h>
 #include <atomic>
@@ -7,6 +8,9 @@
 #include <ctime>
 namespace {
 AAudioStream* stream=nullptr;
+// Stream pointer and all producer state still protected by Java class monitor.
+// Polling workers use only atomics, never dereference stream.
+std::atomic<bool> streamActive{false};
 std::unique_ptr<ld::Synth> synth;
 ld::UserFrames userFrames{};
 bool userLoaded=false;
@@ -16,14 +20,9 @@ std::atomic<int> peakLoad{0},deadlineMisses{0};
 std::atomic<uint64_t> elapsedNs{0},renderedFrames{0},callbackCount{0};
 std::array<std::atomic<int>,7> voiceCounts{};
 std::atomic<bool> scopeEnabled{true};
-std::atomic<bool> modBusEnabled{false};
-std::atomic<bool> lanEnabled{false};
+ld::SnapshotMailbox<int,15> modMailbox;
+ld::SnapshotMailbox<uint32_t,1> lanMailbox;
 std::atomic<uint64_t> lanInput{0}; // monotonic ms << 9 | code: 0 local, 1 absent, 2..257 word
-std::atomic<uint32_t> lanWords{0};
-std::atomic<int64_t> lanStamp{0};
-std::array<std::atomic<int>,15> modData{};
-std::atomic<unsigned> modRevision{0};
-std::atomic<int64_t> modTimestamp{0};
 std::array<std::atomic<int>,4> memoryCounts{};
 std::array<std::atomic<int>,512> traceData{};
 std::atomic<unsigned> traceRevision{0};
@@ -97,7 +96,9 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
     bool test=reference.active();
     const auto lan=lanInput.load(std::memory_order_acquire);
     const unsigned code=unsigned(lan&511);
-    const uint64_t ms=uint64_t(start/1000000);
+    // The LAN worker can publish during this callback. Read the local
+    // clock after loading its atomic packet, not the earlier block start.
+    const uint64_t ms=code>=2&&code<=257?uint64_t(nowNs()/1000000):0;
     const bool fresh=ms>=(lan>>9)&&ms-(lan>>9)<750;
     synth->setLanWord(code==0?-1:(code>=2&&code<=257&&fresh?int(code-2):-2));
     synth->setScopeCollection(scopeEnabled.load(std::memory_order_relaxed));
@@ -121,16 +122,18 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
         for(int c=0;c<4;c++)for(int i=0;i<128;i++)traceData[c*128+i].store(int(synth->trace(c,i)*32767));
         traceRevision.fetch_add(1);lastTraceVersion=synth->traceVersion();
     }
-    if(lanEnabled.load(std::memory_order_relaxed)&&!test){
+    const auto lanTicket=lanMailbox.ticket();
+    if(lanMailbox.enabled(lanTicket)&&!test){
         uint32_t word=0;for(int i=0;i<4;i++)word|=uint32_t(synth->byteWord(i))<<(8*i);
-        lanWords.store(word,std::memory_order_relaxed);lanStamp.store(nowNs(),std::memory_order_release);
-    }else lanStamp.store(0,std::memory_order_release);
-    if(modBusEnabled.load(std::memory_order_relaxed)&&!test){
+        lanMailbox.publish(lanTicket,{word},nowNs());
+    }else lanMailbox.clearPublished();
+    const auto modTicket=modMailbox.ticket();
+    if(modMailbox.enabled(modTicket)&&!test){
         const auto bus=synth->modBus();
-        modRevision.fetch_add(1);
-        for(int i=0;i<15;i++)modData[i].store(int(ld::safeBipolar(bus[i])*32767));
-        modTimestamp.store(nowNs());modRevision.fetch_add(1);
-    }else modTimestamp.store(0);
+        std::array<int,15> values{};
+        for(int i=0;i<15;i++)values[i]=int(ld::safeBipolar(bus[i])*32767);
+        modMailbox.publish(modTicket,values,nowNs());
+    }else modMailbox.clearPublished();
     for(int c=0;c<4;c++)memoryCounts[c].store(int(synth->memoryCount(c)),std::memory_order_relaxed);
     tempo.store(synth->bpmMilli(),std::memory_order_relaxed);
     transport.store(synth->clockRunning()?1:0,std::memory_order_relaxed);
@@ -149,8 +152,10 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
 }
 void error(AAudioStream*,void*,aaudio_result_t e){fault.store(e);}
 void stop(){
+    streamActive.store(false);
     if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
-    modTimestamp.store(0);lanStamp.store(0);
+    // Callback is stopped; invalidate tickets before any subsequent start.
+    modMailbox.invalidate();lanMailbox.invalidate();
     synth.reset();reference.stop();referenceCommand.store(-1);referencePlaying.store(false);traceRevision.fetch_add(1);for(auto &x:traceData)x.store(0);traceRevision.fetch_add(1);lastTraceVersion=0;for(auto &c:memoryCounts)c.store(0);for(auto &c:voiceCounts)c.store(0);pending.clear();clockPending.clear();notes.reset();clocks.reset();overflow.store(false);clockOverflow.store(false);recoverClock=false;recoveredSerial=0;
     renderGeneration=generation.load();tempo.store(0);transport.store(0);
 }
@@ -184,6 +189,7 @@ extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNI
     const int burst=AAudioStream_getFramesPerBurst(stream),capacity=AAudioStream_getBufferCapacityInFrames(stream);
     if(burst>0&&capacity>0)AAudioStream_setBufferSizeInFrames(stream,std::min(capacity,burst*std::clamp(int(bursts),2,16)));
     rc=AAudioStream_requestStart(stream);if(rc!=AAUDIO_OK){stop();return rc;}
+    streamActive.store(true);
     return rate;
 }
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_stop(JNIEnv*,jclass){stop();}
@@ -290,29 +296,29 @@ extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_reference
 extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_referencePlaying(JNIEnv*,jclass){return referencePlaying.load()?JNI_TRUE:JNI_FALSE;}
 
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_setModBusEnabled(JNIEnv*,jclass,jboolean enabled){
-    modBusEnabled.store(enabled!=0);
-    if(!enabled)modTimestamp.store(0);
+    modMailbox.setEnabled(enabled!=0);
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_org_leviathan_droid_NativeAudio_modBus(JNIEnv* env,jclass,jfloatArray out){
-    if(!out||env->GetArrayLength(out)!=15||!stream||!modBusEnabled.load()||fault.load()!=0)return JNI_FALSE;
-    const auto before=modRevision.load();if(before&1)return JNI_FALSE;
-    const auto stamp=modTimestamp.load();if(stamp<=0||nowNs()-stamp>250000000LL)return JNI_FALSE;
+    if(!out||env->GetArrayLength(out)!=15||!streamActive.load()||fault.load()!=0)return JNI_FALSE;
+    const auto ticket=modMailbox.ticket();
+    std::array<int,15> raw{};
+    if(!modMailbox.read(raw,nowNs(),250000000LL)||ticket!=modMailbox.ticket()||!streamActive.load()||fault.load()!=0)return JNI_FALSE;
     std::array<jfloat,15> values{};
-    for(int i=0;i<15;i++)values[i]=modData[i].load()/32767.f;
-    if(modRevision.load()!=before||modTimestamp.load()!=stamp)return JNI_FALSE;
-    env->SetFloatArrayRegion(out,0,15,values.data());return JNI_TRUE;
+    for(int i=0;i<15;i++)values[i]=raw[i]/32767.f;
+    env->SetFloatArrayRegion(out,0,15,values.data());return env->ExceptionCheck()?JNI_FALSE:JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_setLanEnabled(JNIEnv*,jclass,jboolean enabled){
-    lanEnabled.store(enabled!=0);lanStamp.store(0);
+    lanMailbox.setEnabled(enabled!=0);
 }
 extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_setLanInput(JNIEnv*,jclass,jint word){
     unsigned code=word==-1?0:word>=0&&word<=255?unsigned(word+2):1;
     lanInput.store((uint64_t(nowNs()/1000000)<<9)|code,std::memory_order_release);
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_lanWord(JNIEnv*,jclass,jint reg){
-    if(reg<0||reg>3||!stream||!lanEnabled.load()||fault.load()!=0)return -1;
-    auto stamp=lanStamp.load(std::memory_order_acquire);
-    if(stamp<=0||nowNs()-stamp>250000000LL)return -1;
-    return jint((lanWords.load(std::memory_order_relaxed)>>(8*reg))&255);
+    if(reg<0||reg>3||!streamActive.load()||fault.load()!=0)return -1;
+    const auto ticket=lanMailbox.ticket();
+    std::array<uint32_t,1> word{};
+    if(!lanMailbox.read(word,nowNs(),250000000LL)||ticket!=lanMailbox.ticket()||!streamActive.load()||fault.load()!=0)return -1;
+    return jint((word[0]>>(8*reg))&255);
 }
