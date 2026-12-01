@@ -1,0 +1,19 @@
+name: Venom kernel backport checks
+on:
+  push:
+    paths:
+      - 'kernel/venom/**'
+      - '.github/workflows/venom-kernel.yml'
+  pull_request:
+    paths:
+      - 'kernel/venom/**'
+      - '.github/workflows/venom-kernel.yml'
+jobs:
+  source-application:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python3 kernel/venom/test_apply_venom_quirks.py
