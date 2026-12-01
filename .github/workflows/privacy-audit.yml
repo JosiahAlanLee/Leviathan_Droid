@@ -1,0 +1,77 @@
+name: Public release privacy audit
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/privacy-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch all advertised branches, tags and PR heads
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-recurse-submodules origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' '+refs/pull/*/head:refs/audit/pull/*'
+          test "$(git rev-parse --is-shallow-repository)" = false
+          echo "Reachable commits: $(git rev-list --all --count)"
+          echo "Branches: $(git for-each-ref refs/remotes/origin --format='%(refname)' | wc -l)"
+          echo "Tags: $(git for-each-ref refs/tags --format='%(refname)' | wc -l)"
+          echo "PR heads: $(git for-each-ref refs/audit/pull --format='%(refname)' | wc -l)"
+      - name: Install pinned Gitleaks
+        shell: bash
+        env:
+          VERSION: '8.24.3'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="gitleaks_${VERSION}_linux_x64.tar.gz"
+          checksums="gitleaks_${VERSION}_checksums.txt"
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}"
+          curl --fail --silent --show-error --location "$url/$archive" -o "$archive"
+          curl --fail --silent --show-error --location "$url/$checksums" -o "$checksums"
+          grep -E "[[:space:]]\*?${archive}$" "$checksums" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/gitleaks-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks-bin" gitleaks
+          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+      - name: Scan full reachable Git history
+        run: |
+          gitleaks version
+          gitleaks git --log-opts='--all --full-history -m' --redact=100 --no-banner --exit-code 1 .
+      - name: Check author and committer metadata without printing addresses
+        run: |
+          python3 - <<'PY'
+          import subprocess, re
+          commits = subprocess.check_output(['git','log','--all','--format=%ae%n%ce'], text=True)
+          emails = {e.strip().lower() for e in commits.splitlines() if e.strip()}
+          other = {e for e in emails if not e.endswith('@users.noreply.github.com') and e != 'noreply@github.com'}
+          print(f'Distinct Git email addresses: {len(emails)}; non-GitHub-noreply: {len(other)}')
+          if other:
+              print('Manual review required: non-noreply email addresses would become public.')
+              raise SystemExit(1)
+          PY
+      - name: Fetch PR and issue discussion text (no attachments)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/discussion-audit"
+          for endpoint in issues issues/comments pulls/comments pulls; do
+            name="${endpoint//\//_}"
+            gh api --paginate "/repos/$GITHUB_REPOSITORY/$endpoint?per_page=100&state=all" > "$RUNNER_TEMP/discussion-audit/$name.json"
+          done
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/pulls?per_page=100&state=all" --jq '.[].number' |
+            while read -r number; do
+              gh api --paginate "/repos/$GITHUB_REPOSITORY/pulls/$number/reviews?per_page=100" > "$RUNNER_TEMP/discussion-audit/review-$number.json"
+            done
+      - name: Scan discussion text
+        run: gitleaks dir --redact=100 --no-banner --exit-code 1 "$RUNNER_TEMP/discussion-audit"
