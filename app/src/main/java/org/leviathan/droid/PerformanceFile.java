@@ -21,7 +21,48 @@ final class PerformanceFile {
         }
         CRC32 crc=new CRC32();crc.update(out.array(),0,SIZE-4);out.putInt((int)crc.getValue());return out.array();
     }
-    static int[][] decode(byte[] raw)throws IOException{
+    static final int HYBRID_SIZE=401;
+    static final class Hybrid {
+        final int[][] parts, routes;
+        final byte[] patch;
+        final int channel;
+        Hybrid(int[][] p,byte[] v,int[][] r,int c){parts=p;patch=v;routes=r;channel=c;}
+    }
+    static byte[] encodeHybrid(int[][] p,byte[] patch,int[][] routes,int channel)throws IOException{
+        byte[] legacy=encode(p);
+        if(patch==null)return legacy;
+        if(patch.length!=198||routes==null||routes.length!=4||channel<0||channel>15)throw new IOException("Invalid Venom sidecar");
+        ByteBuffer out=ByteBuffer.allocate(HYBRID_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        out.put(legacy,0,SIZE-4);out.put(4,(byte)7);
+        // Hardware authorization is session state, never portable patch data.
+        out.put((byte)(1|(channel<<4)));
+        for(int[] r:routes){
+            if(r==null||r.length!=4||r[0]<0||r[0]>15||r[1]<0||r[1]>15||r[2]<0||r[2]>127||r[3]<0||r[3]>127)throw new IOException("Invalid Venom route");
+            for(int v:r)out.put((byte)v);
+        }
+        out.put(patch);
+        CRC32 crc=new CRC32();crc.update(out.array(),0,HYBRID_SIZE-4);out.putInt((int)crc.getValue());
+        return out.array();
+    }
+    static Hybrid decodeHybrid(byte[] raw)throws IOException{
+        if(raw==null||raw.length<HEADER+4)throw new IOException("Not an LDP1 performance");
+        if((raw[4]&255)!=7)return new Hybrid(decodeLegacy(raw),null,new int[4][4],0);
+        if(raw.length!=HYBRID_SIZE||raw[0]!='L'||raw[1]!='D'||raw[2]!='P'||raw[3]!='1'||(raw[5]&255)!=Program.COUNT)throw new IOException("Invalid hybrid performance");
+        ByteBuffer in=ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+        CRC32 crc=new CRC32();crc.update(raw,0,raw.length-4);
+        if(crc.getValue()!=Integer.toUnsignedLong(in.getInt(raw.length-4)))throw new IOException("Performance checksum mismatch");
+        byte[] old=java.util.Arrays.copyOf(raw,SIZE);old[4]=(byte)Program.SCHEMA;
+        crc.reset();crc.update(old,0,SIZE-4);ByteBuffer.wrap(old).order(ByteOrder.LITTLE_ENDIAN).putInt(SIZE-4,(int)crc.getValue());
+        int[][] p=decodeLegacy(old);
+        in.position(SIZE-4);int flags=in.get()&255;
+        if((flags&8)!=0)throw new IOException("Unknown Venom flags");
+        int[][] routes=new int[4][4];
+        for(int i=0;i<4;i++)for(int j=0;j<4;j++){int v=in.get()&255;if(v>(j<2?15:127))throw new IOException("Invalid Venom route");routes[i][j]=v;}
+        byte[] patch=new byte[198];in.get(patch);
+        return new Hybrid(p,(flags&1)!=0?patch:null,routes,flags>>>4);
+    }
+    static int[][] decode(byte[] raw)throws IOException{return decodeHybrid(raw).parts;}
+    private static int[][] decodeLegacy(byte[] raw)throws IOException{
         if(raw.length<HEADER+4||raw[0]!='L'||raw[1]!='D'||raw[2]!='P'||raw[3]!='1')throw new IOException("Not an LDP1 performance");
         int schema=raw[4]&255,count=raw[5]&255;
         // Only known append-only schemas; new fields receive current defaults.
@@ -43,10 +84,10 @@ final class PerformanceFile {
         return p;
     }
     static byte[] read(InputStream in)throws IOException{
-        ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[SIZE];
+        ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[HYBRID_SIZE];
         int n;while((n=in.read(buf))!=-1){
             if(n==0)throw new IOException("Empty read");
-            if(out.size()+n>SIZE)throw new IOException("Oversized performance");
+            if(out.size()+n>HYBRID_SIZE)throw new IOException("Oversized performance");
             out.write(buf,0,n);
         }
         byte[] b=out.toByteArray();decode(b);return b;

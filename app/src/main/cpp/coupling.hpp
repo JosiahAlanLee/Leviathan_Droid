@@ -120,6 +120,7 @@ public:
     }
     uint8_t word(int part)const{return dyn[part].word;}
     float delayed(int part)const{return tap[part];}
+    float externalSource(int sourceId)const{return safeBipolar(source(sourceId,0,tap,dyn,clockPhase));}
 };
 struct Lattice {
     std::array<float,3> real{},imag{};

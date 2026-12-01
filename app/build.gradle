@@ -2,6 +2,11 @@ plugins { id 'com.android.application' }
 android {
     namespace 'org.leviathan.droid'
     compileSdk 35
+    // Reuse the standalone editor's exact codec and parameter table.
+    sourceSets {
+        main.java.srcDir '../venom-editor/app/src/main/java'
+        main.java.exclude 'org/leviathan/venom/MainActivity.java'
+    }
     ndkVersion '27.0.12077973'
     defaultConfig {
         applicationId 'org.leviathan.droid'

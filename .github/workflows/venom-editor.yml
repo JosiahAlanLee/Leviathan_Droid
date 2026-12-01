@@ -3,10 +3,12 @@ on:
   push:
     paths:
       - 'venom-editor/**'
+      - 'app/**'
       - '.github/workflows/venom-editor.yml'
   pull_request:
     paths:
       - 'venom-editor/**'
+      - 'app/**'
       - '.github/workflows/venom-editor.yml'
 jobs:
   protocol:
