@@ -14,18 +14,19 @@ final class ByteBusLanDialog {
     static void show(Activity host,ByteBusLan lan){
         LinearLayout box=new LinearLayout(host);box.setOrientation(LinearLayout.VERTICAL);int p=(int)(16*host.getResources().getDisplayMetrics().density);box.setPadding(p,p,p,p);
         TextView status=new TextView(host);status.setText(lan.status()+"\nTrusted private LAN only. State transport, not remote clock.");box.addView(status);
-        EditText local=field(host,box,"Local IPv4:UDP port","127.0.0.1:9489",false);
-        EditText peer=field(host,box,"Peer / relay IPv4:UDP port","127.0.0.1:9488",false);
-        EditText tx=field(host,box,"TX stream","3",true),rx=field(host,box,"RX stream","2",true);
+        ByteBusLan.Fields f=lan.fields();
+        EditText local=field(host,box,"Local IPv4:UDP port",f.local,false);
+        EditText peer=field(host,box,"Peer / relay IPv4:UDP port",f.peer,false);
+        EditText tx=field(host,box,"TX stream",Integer.toString(f.tx),true),rx=field(host,box,"RX stream",Integer.toString(f.rx),true);
         TextView title=new TextView(host);title.setText("Publish local register");box.addView(title);
-        Spinner reg=new Spinner(host);reg.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,new String[]{"Register 1","Register 2","Register 3","Register 4"}));box.addView(reg);
-        CheckBox internal=new CheckBox(host);internal.setText("Use RX instead of Register 4 in Droid coupling");box.addView(internal);
-        CheckBox venom=new CheckBox(host);venom.setText("Use RX instead of Register 4 in armed Venom coupling");box.addView(venom);
+        Spinner reg=new Spinner(host);reg.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,new String[]{"Register 1","Register 2","Register 3","Register 4"}));reg.setSelection(lan.activeRegister());box.addView(reg);
+        CheckBox internal=new CheckBox(host);internal.setText("Use RX instead of Register 4 in Droid coupling");internal.setChecked(lan.activeInternal());box.addView(internal);
+        CheckBox venom=new CheckBox(host);venom.setText("Use RX instead of Register 4 in armed Venom coupling");venom.setChecked(lan.activeVenom());box.addView(venom);
         ScrollView scroll=new ScrollView(host);scroll.addView(box);
         AlertDialog dialog=new AlertDialog.Builder(host).setTitle("ByteBus LAN v1").setView(scroll)
             .setPositiveButton("Start / replace",null).setNeutralButton("Stop",(d,w)->lan.stop()).setNegativeButton("Close",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            try{lan.start(local.getText().toString().trim(),peer.getText().toString().trim(),Integer.parseInt(tx.getText().toString()),Integer.parseInt(rx.getText().toString()),reg.getSelectedItemPosition(),internal.isChecked(),venom.isChecked());dialog.dismiss();}
+            try{lan.start(local.getText().toString().trim(),peer.getText().toString().trim(),Integer.parseInt(tx.getText().toString().trim()),Integer.parseInt(rx.getText().toString().trim()),reg.getSelectedItemPosition(),internal.isChecked(),venom.isChecked());dialog.dismiss();}
             catch(IOException|RuntimeException e){status.setText("Cannot start: "+e.getMessage());}
         }));dialog.show();
     }
