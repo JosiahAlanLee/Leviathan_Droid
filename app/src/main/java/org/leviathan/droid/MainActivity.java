@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
     private boolean restoreVenomDialog=false;
     private final ServiceConnection conn=new ServiceConnection(){
         public void onServiceConnected(ComponentName name,IBinder b){
-            synth=((SynthService.LocalBinder)b).get();applyFrames();applyModel();applyPatch();applyVenom();refresh();
+            synth=((SynthService.LocalBinder)b).get();synth.setScopeClientVisible(true);applyFrames();applyModel();applyPatch();applyVenom();refresh();
             if(restoreVenomDialog){restoreVenomDialog=false;venomDialog();}
         }
         public void onServiceDisconnected(ComponentName name){suspendVenomDialog();synth=null;}
@@ -591,7 +591,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStop(){
         suspendVenomDialog();
         for(int c=0;c<4;c++)release(c);
-        if(synth!=null)synth.save();ui.removeCallbacks(poll);
+        if(synth!=null){synth.setScopeClientVisible(false);synth.save();}ui.removeCallbacks(poll);
         if(bound){unbindService(conn);bound=false;}synth=null;super.onStop();
     }
     @Override protected void onDestroy(){

@@ -52,7 +52,7 @@ public final class SynthService extends Service {
     private int audioMode=0,bufferChoice=-1,effectiveMode=1,previousXruns=-1,bufferGrowths=0;
     private int pcmChoice=0,rateChoice=0;
     private static final int[] RATE_REQUEST={0,44100,48000};
-    private boolean adaptiveBuffer=true,scopeVisible=true;
+    private boolean adaptiveBuffer=true,scopeVisible=true,scopeClientVisible=false;
     private long lastBufferAttempt=0;
     private String bufferNotice="";
     private long audioTraceEpoch=0;
@@ -113,7 +113,7 @@ public final class SynthService extends Service {
         rateChoice=Math.max(0,Math.min(2,prefs.getInt("rateChoice",0)));
         bufferChoice=Math.max(-1,Math.min(3,prefs.getInt("bufferChoice",-1)));
         adaptiveBuffer=prefs.getBoolean("adaptiveBuffer",true);
-        scopeVisible=prefs.getBoolean("scopeVisible",true);NativeAudio.setScopeEnabled(scopeVisible);
+        scopeVisible=prefs.getBoolean("scopeVisible",true);NativeAudio.setScopeEnabled(false);
         power=getSystemService(PowerManager.class);
         audio=getSystemService(AudioManager.class);
         midi=getSystemService(MidiManager.class);
@@ -196,6 +196,19 @@ public final class SynthService extends Service {
             Trace.setCounter("LD.burst_frames",NativeAudio.burstFrames());
             Trace.setCounter("LD.fault",NativeAudio.fault());
             Trace.setCounter("LD.output_device",NativeAudio.device());
+            Trace.setCounter("LD.output_format",NativeAudio.format());
+            Trace.setCounter("LD.performance_mode",NativeAudio.performanceMode());
+            Trace.setCounter("LD.reference_active",NativeAudio.referencePlaying()?1:0);
+            Trace.setCounter("LD.thermal_status",power.getCurrentThermalStatus());
+            long[] timing=NativeAudio.callbackTiming();
+            if(timing!=null&&timing.length==6){
+                Trace.setCounter("LD.timing_samples",timing[0]);
+                Trace.setCounter("LD.load_samples",timing[1]);
+                Trace.setCounter("LD.callback_p95_us_upper",timing[2]);
+                Trace.setCounter("LD.callback_p99_us_upper",timing[3]);
+                Trace.setCounter("LD.load_p95_permille_upper",timing[4]);
+                Trace.setCounter("LD.load_p99_permille_upper",timing[5]);
+            }
         }
     }
     private int startTraced(int target,int mode,int bursts,int format,int requestedRate){
@@ -312,6 +325,9 @@ public final class SynthService extends Service {
         }).show();
     }
     public boolean scopeVisible(){return scopeVisible;}
+    public void setScopeClientVisible(boolean visible){
+        scopeClientVisible=visible;NativeAudio.setScopeEnabled(scopeVisible&&scopeClientVisible);
+    }
     public void chooseUsbDiagnostics(Activity host){
         if(rate<=0){new AlertDialog.Builder(host).setMessage("Start instrument and select the Mbox output first.").setPositiveButton("Close",null).show();return;}
         String[] items={"Play 440 Hz reference — both channels","Play 440 Hz reference — left only",
@@ -361,7 +377,7 @@ public final class SynthService extends Service {
                 pcmChoice=p;rateChoice=r;
                 audioMode=m;bufferChoice=b;adaptiveBuffer=adapt.isChecked();scopeVisible=scope.isChecked();
                 prefs.edit().putInt("audioMode",audioMode).putInt("bufferChoice",bufferChoice).putInt("pcmChoice",pcmChoice).putInt("rateChoice",rateChoice).putBoolean("adaptiveBuffer",adaptiveBuffer).putBoolean("scopeVisible",scopeVisible).apply();
-                NativeAudio.setScopeEnabled(scopeVisible);
+                NativeAudio.setScopeEnabled(scopeVisible&&scopeClientVisible);
                 if(reopen){closeAudio();retryAt=0;openAudio();}
                 else if(rate>0)previousXruns=NativeAudio.xruns();
             }).setNegativeButton("Cancel",null).show();
@@ -374,9 +390,20 @@ public final class SynthService extends Service {
         int[] active=NativeAudio.engineVoices();
         StringBuilder b=new StringBuilder("Active voices (includes releases):");
         if(active!=null)for(int i=0;i<active.length;i++)b.append("\n").append(Program.ENGINES[i]).append(": ").append(active[i]);
+        long[] timing=NativeAudio.callbackTiming();
+        if(timing!=null&&timing.length==6){
+            b.append("\n\nCallback p95 / p99 (bin upper bounds): ")
+                .append(timingText(timing[2],64000," us")).append(" / ").append(timingText(timing[3],64000," us"))
+                .append("\nBudget p95 / p99: ").append(timingText(timing[4],4000," permille"))
+                .append(" / ").append(timingText(timing[5],4000," permille"))
+                .append("\nTiming samples: ").append(timing[0]);
+        }
         return b.append("\n\nMean callback: ").append(NativeAudio.meanLoad()/10.0).append("%; peak: ").append(NativeAudio.peakLoad()/10.0)
             .append("%\nCallbacks: ").append(NativeAudio.callbackCount()).append("; over budget: ").append(NativeAudio.deadlineMisses())
             .append("\nVoice counts are not CPU attribution. See engine benchmark for isolated host timings.").toString();
+    }
+    private static String timingText(long value,long ceiling,String unit){
+        return value==-1?"unavailable":value==-2?"> "+ceiling+unit:"<= "+value+unit;
     }
     private String midiKey(MidiDeviceInfo d){
         Bundle b=d.getProperties();
