@@ -4,12 +4,24 @@ import android.app.Activity;
 import android.content.*;
 import android.os.*;
 import android.view.*;
+import android.hardware.input.InputManager;
 import android.widget.*;
 
 public final class MainActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private SynthService synth;
     private boolean bound=false;
+    private boolean typingEnabled=false,typingResumed=false;
+    private Button typingButton;
+    private InputManager keyboardManager;
+    private final TypingKeyboard typing=new TypingKeyboard((s,n,v)->{
+        if(synth!=null)synth.send(s,n,v);
+    });
+    private final InputManager.InputDeviceListener typingDevices=new InputManager.InputDeviceListener(){
+        @Override public void onInputDeviceAdded(int id){}
+        @Override public void onInputDeviceChanged(int id){typing.releaseDevice(id);}
+        @Override public void onInputDeviceRemoved(int id){typing.releaseDevice(id);}
+    };
     private TextView status,midiStatus,performanceStatus,memoryStatus;
     private final TextView[] partLabels=new TextView[4];
     private final LinearLayout[] cards=new LinearLayout[4];
@@ -41,7 +53,7 @@ public final class MainActivity extends Activity {
             synth=((SynthService.LocalBinder)b).get();synth.setScopeClientVisible(true);applyFrames();applyModel();applyPatch();applyVenom();refresh();
             if(restoreVenomDialog){restoreVenomDialog=false;venomDialog();}
         }
-        public void onServiceDisconnected(ComponentName name){suspendVenomDialog();synth=null;}
+        public void onServiceDisconnected(ComponentName name){suspendVenomDialog();synth=null;typing.releaseAll();}
     };
     private final Runnable poll=new Runnable(){public void run(){refresh();ui.postDelayed(this,200);}};
     @Override public void onCreate(Bundle saved){
@@ -73,8 +85,12 @@ public final class MainActivity extends Activity {
         panelRows=new LinearLayout(this);panelRows.setOrientation(1);root.addView(panelRows);
         if(saved!=null){pendingPatch=saved.getByteArray("pendingPatch");exportPatch=saved.getByteArray("exportPatch");exportVenom=saved.getByteArray("exportVenom");pendingVenom=saved.getByteArray("pendingVenom");restoreVenomDialog=saved.getBoolean("venomOpen",false);displayedBank=saved.getInt("bank",0);}
         primary("Start",()->startForegroundService(new Intent(this,SynthService.class).setAction(SynthService.START)));
-        primary("Stop",()->startService(new Intent(this,SynthService.class).setAction(SynthService.STOP)));
-        primary("Panic",()->{if(synth!=null)synth.panic();});
+        primary("Stop",()->{typing.releaseAll();startService(new Intent(this,SynthService.class).setAction(SynthService.STOP));});
+        primary("Panic",()->{typing.releaseAll();if(synth!=null)synth.panic();});
+        typingButton=styledButton("Keys OFF");
+        typingButton.setOnClickListener(v->setTypingEnabled(!typingEnabled));
+        toolbarButtons.add(typingButton);
+        tool("QWERTY MIDI keyboard settings",this::typingSettings);
         tool("ByteBus LAN",()->{if(synth!=null)ByteBusLanDialog.show(this,synth.lan());});
         tool("Venom hybrid editor",()->{if(synth!=null)venomDialog();});
         tool("Select MIDI source",()->{if(synth!=null)synth.chooseMidi(this);});
@@ -186,6 +202,77 @@ public final class MainActivity extends Activity {
                 if(cols!=panelColumns)frame.post(()->reflow(cols));}
         });
         reflow(PanelLayout.columns((getResources().getConfiguration().screenWidthDp-20)/panelScale));
+    }
+    private void setTypingEnabled(boolean enabled){
+        typing.releaseAll();typingEnabled=enabled;updateTypingButton();
+    }
+    private void updateTypingButton(){
+        if(typingButton!=null)typingButton.setText(typingEnabled?
+            "Keys P"+(typing.part()+1)+" C"+typing.octave():"Keys OFF");
+    }
+    private void typingSettings(){
+        typing.releaseAll();
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        int pad=dp(16);box.setPadding(pad,0,pad,0);
+        CheckBox enabled=new CheckBox(this);enabled.setText("Enable hardware keyboard");enabled.setChecked(typingEnabled);box.addView(enabled);
+        TextView guide=new TextView(this);
+        guide.setText("Lower: Z S X D C V G B H N J M , L . ; /\nUpper: Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P\nEach sequence ascends by semitones. Q is one octave above Z.\n− / = octave down/up · F1–F4 part · Esc disable.\nStart audio before playing; reserve this part for typing.");
+        box.addView(guide);
+        box.addView(label("Synth part",12,INK));
+        Spinner part=new Spinner(this);part.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Part 1","Part 2","Part 3","Part 4"}));part.setSelection(typing.part());box.addView(part);
+        box.addView(label("Lower row octave",12,INK));
+        Spinner octave=new Spinner(this);octave.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"C0","C1","C2","C3","C4","C5","C6","C7"}));octave.setSelection(typing.octave());box.addView(octave);
+        TextView vel=new TextView(this);vel.setText("Velocity: "+typing.velocity());box.addView(vel);
+        SeekBar velocity=new SeekBar(this);velocity.setMax(126);velocity.setProgress(typing.velocity()-1);
+        velocity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int p,boolean user){vel.setText("Velocity: "+(p+1));}
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });box.addView(velocity);
+        ScrollView scroll=new ScrollView(this);scroll.addView(box);
+        new android.app.AlertDialog.Builder(this).setTitle("QWERTY MIDI keyboard").setView(scroll)
+            .setPositiveButton("Apply",(d,w)->{
+                typing.configure(part.getSelectedItemPosition(),octave.getSelectedItemPosition(),velocity.getProgress()+1);
+                setTypingEnabled(enabled.isChecked());
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private static char typingChar(int code){
+        if(code>=KeyEvent.KEYCODE_A&&code<=KeyEvent.KEYCODE_Z)return (char)('a'+code-KeyEvent.KEYCODE_A);
+        if(code>=KeyEvent.KEYCODE_0&&code<=KeyEvent.KEYCODE_9)return (char)('0'+code-KeyEvent.KEYCODE_0);
+        switch(code){
+            case KeyEvent.KEYCODE_COMMA:return ',';
+            case KeyEvent.KEYCODE_PERIOD:return '.';
+            case KeyEvent.KEYCODE_SEMICOLON:return ';';
+            case KeyEvent.KEYCODE_SLASH:return '/';
+            default:return 0;
+        }
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event){
+        int code=event.getKeyCode(),device=event.getDeviceId();
+        // Release a tracked key regardless of modifiers or cancellation.
+        if(event.getAction()==KeyEvent.ACTION_UP&&typing.up(device,code))return true;
+        InputDevice input=event.getDevice();
+        if(!typingEnabled||!typingResumed||!hasWindowFocus()||synth==null||
+            getCurrentFocus() instanceof EditText||input==null||input.isVirtual()||
+            !event.isFromSource(InputDevice.SOURCE_KEYBOARD)||
+            (event.getFlags()&KeyEvent.FLAG_SOFT_KEYBOARD)!=0||
+            event.isCtrlPressed()||event.isAltPressed()||event.isMetaPressed())
+            return super.dispatchKeyEvent(event);
+        char key=typingChar(code);
+        boolean shortcut=code==KeyEvent.KEYCODE_ESCAPE||code==KeyEvent.KEYCODE_MINUS||
+            code==KeyEvent.KEYCODE_EQUALS||(code>=KeyEvent.KEYCODE_F1&&code<=KeyEvent.KEYCODE_F4);
+        if(TypingKeyboard.offset(key)<0&&!shortcut)return super.dispatchKeyEvent(event);
+        if(event.getAction()==KeyEvent.ACTION_UP)return true;
+        if(event.getAction()!=KeyEvent.ACTION_DOWN)return super.dispatchKeyEvent(event);
+        if(event.isCanceled()||event.getRepeatCount()>0)return true;
+        if(code==KeyEvent.KEYCODE_ESCAPE)setTypingEnabled(false);
+        else if(code==KeyEvent.KEYCODE_MINUS||code==KeyEvent.KEYCODE_EQUALS){
+            int oct=Math.max(0,Math.min(7,typing.octave()+(code==KeyEvent.KEYCODE_MINUS?-1:1)));
+            typing.configure(typing.part(),oct,typing.velocity());updateTypingButton();
+        }else if(code>=KeyEvent.KEYCODE_F1&&code<=KeyEvent.KEYCODE_F4){
+            typing.configure(code-KeyEvent.KEYCODE_F1,typing.octave(),typing.velocity());updateTypingButton();
+        }else typing.down(device,code,key,false);
+        return true;
     }
     private void chooseScale(){
         String[] sizes={"85% compact","100% normal","125% large","150% extra large"};
@@ -586,9 +673,18 @@ public final class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar b){touching[c][k]=false;if(synth!=null)synth.save();}
         });root.addView(bar,new LinearLayout.LayoutParams(-1,dp(38)));
     }
-    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(!focus)for(int c=0;c<4;c++)release(c);}
-    @Override protected void onStart(){super.onStart();bound=bindService(new Intent(this,SynthService.class),conn,BIND_AUTO_CREATE);ui.post(poll);}
+    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(!focus){typing.releaseAll();for(int c=0;c<4;c++)release(c);}}
+    @Override protected void onStart(){
+        super.onStart();
+        keyboardManager=getSystemService(InputManager.class);
+        if(keyboardManager!=null)keyboardManager.registerInputDeviceListener(typingDevices,ui);
+        bound=bindService(new Intent(this,SynthService.class),conn,BIND_AUTO_CREATE);ui.post(poll);
+    }
+    @Override protected void onResume(){super.onResume();typingResumed=true;}
+    @Override protected void onPause(){typingResumed=false;typing.releaseAll();super.onPause();}
     @Override protected void onStop(){
+        typing.releaseAll();
+        if(keyboardManager!=null){keyboardManager.unregisterInputDeviceListener(typingDevices);keyboardManager=null;}
         suspendVenomDialog();
         for(int c=0;c<4;c++)release(c);
         if(synth!=null){synth.setScopeClientVisible(false);synth.save();}ui.removeCallbacks(poll);

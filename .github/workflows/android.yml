@@ -17,6 +17,7 @@ jobs:
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/coupling_test.cpp -o /tmp/ld-coupling && /tmp/ld-coupling
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/neural_test.cpp -o /tmp/ld-neural && /tmp/ld-neural
       - run: javac -d /tmp/ld-java app/src/main/java/org/leviathan/droid/MidiParser.java tests/MidiParserTest.java && java -cp /tmp/ld-java org.leviathan.droid.MidiParserTest
+      - run: javac -d /tmp/ld-typing app/src/main/java/org/leviathan/droid/TypingKeyboard.java tests/TypingKeyboardTest.java && java -cp /tmp/ld-typing org.leviathan.droid.TypingKeyboardTest
       - run: javac -d /tmp/ld-wav app/src/main/java/org/leviathan/droid/FrameWav.java tests/FrameWavTest.java && java -cp /tmp/ld-wav org.leviathan.droid.FrameWavTest
       - run: javac -d /tmp/ld-preset app/src/main/java/org/leviathan/droid/Program.java app/src/main/java/org/leviathan/droid/CoupledPresets.java tests/CoupledPresetsTest.java && java -cp /tmp/ld-preset org.leviathan.droid.CoupledPresetsTest
       - run: javac -d /tmp/ld-model app/src/main/java/org/leviathan/droid/ModelFile.java tests/ModelFileTest.java && java -cp /tmp/ld-model org.leviathan.droid.ModelFileTest
