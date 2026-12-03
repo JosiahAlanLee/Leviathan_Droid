@@ -9,6 +9,7 @@
 #include "neural.hpp"
 #include "memory.hpp"
 #include "recurrent.hpp"
+#include "stereo.hpp"
 
 namespace ld {
 constexpr float tau = 6.283185307179586f;
@@ -54,6 +55,8 @@ class Synth {
     unsigned scopeCursor=0,scopeVersion=0;
     bool collectScope=true;
     float clockGain=1;
+    uint32_t stereoWord=centeredStereo;
+    std::array<StereoGains,4> stereo=stereoMix(centeredStereo);
 public:
     explicit Synth(float rate=48000,const UserFrames* user=nullptr,const Weights* custom=nullptr):sr(rate),rom(user),decoder(custom),memories{AudioMemory(rate),AudioMemory(rate),AudioMemory(rate),AudioMemory(rate)} {
         for(int i=0;i<4;i++){parts[i].engine=i;parts[i].program.set(0,i);}
@@ -73,6 +76,7 @@ public:
         return result;
     }
     void setScopeCollection(bool enabled){collectScope=enabled;}
+    void setStereo(uint32_t word){if(word!=stereoWord){stereoWord=word;stereo=stereoMix(word);}}
     void advanceReferenceClock(int frames){clock.advance(double(frames)/sr);}
     unsigned traceVersion()const{return scopeVersion;}
     float trace(int part,int sample)const{return scope[part][(scopeCursor+unsigned(sample))%128];}
@@ -256,8 +260,8 @@ public:
                 y*=v.env*v.vel*p.gain*.10f*(1-p.sync*(1-p.dividedGain))*(1+.5f*m[5]);
                 if(!std::isfinite(y)){v=Voice{};continue;}
                 y+=v.stolen;v.stolen*=stealDecay;v.previous=y;
-                float pan=.2f+.2f*v.part;
-                l+=y*(1-pan);r+=y*pan;sum[v.part]+=y;
+                const auto& pan=stereo[v.part];
+                l+=y*pan.left;r+=y*pan.right;sum[v.part]+=y;
             }
             // All readers finish before any bank is written; same-sample recursion is impossible.
             for(int c=0;c<4;c++)if(parts[c].program.v[38]){

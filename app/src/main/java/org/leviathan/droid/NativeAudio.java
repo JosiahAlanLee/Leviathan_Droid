@@ -26,6 +26,7 @@ final class NativeAudio {
     static synchronized native int meanLoad();
     static synchronized native long callbackCount();
     static synchronized native int callbackTid();
+    static synchronized native void setStereo(int a,int b,int c,int d,boolean mono);
     // duration count, load count, duration p95/p99 (us), load p95/p99 (permille).
     static synchronized native long[] callbackTiming();
     static synchronized native int[] engineVoices();

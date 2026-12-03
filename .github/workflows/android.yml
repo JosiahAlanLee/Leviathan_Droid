@@ -35,6 +35,7 @@ jobs:
       - run: javac -d /tmp/ld-policy app/src/main/java/org/leviathan/droid/AudioPolicy.java app/src/main/java/org/leviathan/droid/PanelLayout.java tests/AudioPolicyTest.java && java -cp /tmp/ld-policy org.leviathan.droid.AudioPolicyTest
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/engine_bench.cpp -o /tmp/ld-bench && /tmp/ld-bench
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/output_test.cpp -o /tmp/ld-output && /tmp/ld-output
+      - run: c++ -std=c++17 -O2 -Wall -Wextra tests/stereo_test.cpp -o /tmp/ld-stereo && /tmp/ld-stereo
       - run: c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/callback_timing_test.cpp -o /tmp/ld-timing && /tmp/ld-timing
   apk:
     runs-on: ubuntu-latest

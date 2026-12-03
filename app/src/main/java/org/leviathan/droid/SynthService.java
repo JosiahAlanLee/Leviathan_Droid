@@ -56,6 +56,8 @@ public final class SynthService extends Service {
     private long lastBufferAttempt=0;
     private String bufferNotice="";
     private long audioTraceEpoch=0;
+    private final int[] pan={50,50,50,50};
+    private boolean monoMonitor=false;
     private final Runnable poll=new Runnable(){
         public void run(){
             if(destroyed)return;
@@ -78,6 +80,8 @@ public final class SynthService extends Service {
     @Override public void onCreate(){
         super.onCreate();
         prefs=getSharedPreferences("instrument",MODE_PRIVATE);
+        for(int p=0;p<4;p++)pan[p]=Math.max(0,Math.min(100,prefs.getInt("stereoPan"+p,50)));
+        monoMonitor=prefs.getBoolean("monoMonitor",false);applyStereo();
         // Wave 1 Activity.getPreferences() used the local Activity class name.
         // Migrate existing engine/macro settings once; never overwrite Wave 2.
         SharedPreferences legacy=getSharedPreferences("MainActivity",MODE_PRIVATE);
@@ -352,6 +356,44 @@ public final class SynthService extends Service {
                         }).setNegativeButton("Cancel",null).show();
                 }else chooseAudioSettings(host);
             }).setNegativeButton("Close",null).show();
+    }
+    private void applyStereo(){NativeAudio.setStereo(pan[0],pan[1],pan[2],pan[3],monoMonitor);}
+    private static String panLabel(int value){return value==50?"Center":value<50?"L "+(100-2*value)+"%":"R "+(2*value-100)+"%";}
+    private String stereoStatus(){
+        if(monoMonitor)return "Mono monitor (centered)";
+        return "Stereo: "+panLabel(pan[0])+" / "+panLabel(pan[1])+" / "+panLabel(pan[2])+" / "+panLabel(pan[3]);
+    }
+    public void chooseStereo(Activity host){
+        LinearLayoutCompat box=new LinearLayoutCompat(host);
+        android.widget.TextView explanation=new android.widget.TextView(host);
+        explanation.setText("All four parts are centered by default. Pan is a persistent device mixer setting, not part of a saved performance. Mono monitor temporarily centers every part; the channel-specific reference tone always bypasses the mixer. Apply while notes are released to avoid abrupt level changes.");
+        box.addView(explanation);
+        android.widget.SeekBar[] sliders=new android.widget.SeekBar[4];
+        android.widget.TextView[] labels=new android.widget.TextView[4];
+        for(int p=0;p<4;p++){
+            final int part=p;
+            android.widget.TextView label=new android.widget.TextView(host);labels[p]=label;
+            label.setText("Part "+(p+1)+": "+panLabel(pan[p]));box.addView(label);
+            android.widget.SeekBar bar=new android.widget.SeekBar(host);sliders[p]=bar;
+            bar.setMax(100);bar.setProgress(pan[p]);box.addView(bar);
+            bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
+                public void onProgressChanged(android.widget.SeekBar b,int v,boolean user){labels[part].setText("Part "+(part+1)+": "+panLabel(v));}
+                public void onStartTrackingTouch(android.widget.SeekBar b){}
+                public void onStopTrackingTouch(android.widget.SeekBar b){}
+            });
+        }
+        android.widget.CheckBox mono=new android.widget.CheckBox(host);mono.setText("Mono monitor (center all parts)");mono.setChecked(monoMonitor);box.addView(mono);
+        android.widget.Button reset=new android.widget.Button(host);reset.setText("Center all / stereo");box.addView(reset);
+        reset.setOnClickListener(v->{for(android.widget.SeekBar bar:sliders)bar.setProgress(50);mono.setChecked(false);});
+        android.widget.ScrollView scroll=new android.widget.ScrollView(host);scroll.addView(box);
+        new AlertDialog.Builder(host).setTitle("Stereo mixer").setView(scroll)
+            .setPositiveButton("Apply",(dialog,w)->{
+                synchronized(state){
+                    SharedPreferences.Editor editor=prefs.edit();
+                    for(int p=0;p<4;p++){pan[p]=sliders[p].getProgress();editor.putInt("stereoPan"+p,pan[p]);}
+                    monoMonitor=mono.isChecked();editor.putBoolean("monoMonitor",monoMonitor).apply();applyStereo();
+                }
+            }).setNegativeButton("Cancel",null).show();
     }
     public void chooseAudioSettings(Activity host){
         LinearLayoutCompat box=new LinearLayoutCompat(host);
@@ -748,7 +790,7 @@ public final class SynthService extends Service {
         String t=android.os.Build.VERSION.SDK_INT>=29?(" | thermal "+power.getCurrentThermalStatus()):"";
         return rate+" Hz | "+(NativeAudio.format()==1?"PCM16":"Float")+" | "+deviceName(NativeAudio.device())+" | xruns "+NativeAudio.xruns()+" | queue drops "+NativeAudio.dropped()+
             "\n"+(effectiveMode==2?"Compatible":"Low latency")+" requested / "+(NativeAudio.performanceMode()==12?"low latency":NativeAudio.performanceMode()==11?"power saving":"none")+" actual | "+NativeAudio.bufferFrames()+"/"+NativeAudio.capacityFrames()+" frames · burst "+NativeAudio.burstFrames()+" · growths "+bufferGrowths+(bufferNotice.isEmpty()?"":" · "+bufferNotice)+
-            "\nCallback mean "+(NativeAudio.meanLoad()/10.0)+"% / peak "+(NativeAudio.peakLoad()/10.0)+"% | misses "+NativeAudio.deadlineMisses()+" | "+modelState+(NativeAudio.referencePlaying()?" | REFERENCE":"")+
+            "\n"+stereoStatus()+"\nCallback mean "+(NativeAudio.meanLoad()/10.0)+"% / peak "+(NativeAudio.peakLoad()/10.0)+"% | misses "+NativeAudio.deadlineMisses()+" | "+modelState+(NativeAudio.referencePlaying()?" | REFERENCE":"")+
             "\n"+(b>0?String.format(java.util.Locale.US,"Clock %.1f BPM",b/1000.0):"Clock unlocked")+
             (NativeAudio.running()?" / running":" / stopped")+" | "+(buf>=0?String.format(java.util.Locale.US,"output queue %.1f ms",buf/1000.0):"output queue unavailable")+t;
     }

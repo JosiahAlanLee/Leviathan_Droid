@@ -95,6 +95,7 @@ public final class MainActivity extends Activity {
         tool("Venom hybrid editor",()->{if(synth!=null)venomDialog();});
         tool("Select MIDI source",()->{if(synth!=null)synth.chooseMidi(this);});
         tool("Select audio output",()->{if(synth!=null)synth.chooseAudio(this);});
+        tool("Stereo mixer / mono monitor",()->{if(synth!=null)synth.chooseStereo(this);});
         tool("Audio performance / USB / Bluetooth",()->{if(synth!=null)synth.chooseAudioSettings(this);});
         tool("USB reference / Mbox diagnostics",()->{if(synth!=null)synth.chooseUsbDiagnostics(this);});
         tool("DSP diagnostics",()->{if(synth!=null)new android.app.AlertDialog.Builder(this).setTitle("DSP diagnostics").setMessage(synth.profileSummary()).setPositiveButton("Close",null).show();});

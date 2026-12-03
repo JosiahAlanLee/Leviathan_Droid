@@ -1,0 +1,9 @@
+# Stereo mixer and channel diagnostics
+
+Previous builds hard-coded linear pan positions of 20%, 40%, 60%, 80% toward the right for parts 1–4 respectively. Part 1 consequently had a 4:1 left/right amplitude ratio (~12 dB before the limiter), even when auditioning only one note. This was an undisclosed mixer decision, not evidence of a hardware fault.
+
+New builds center all parts by default, retaining .5 gain per side at center. Explicit pan uses a constant-power law normalized to that center level; gains are calculated only when configuration changes. Instrument tools → Stereo mixer / mono monitor exposes all four positions, reset and temporary mono monitoring (center every part, not a post-limiter downmix). The status line always reports effective mode/positions. Mixer settings persist on the device, separately from patches. Apply while notes are released: coefficients change at the next callback boundary, without a smoothing ramp or stream restart. Memory, modulation and coupling taps remain unchanged.
+
+The existing three-second, low-level 440 Hz both/left/right reference signals bypass all mixer settings, including mono monitor. Use them to check channel balance with monitor volume turned down. If both-channel reference is uneven, the hard-coded pan is not the sole cause; check Android balance, output route, hardware and headphones. This change does not address USB distortion or Bluetooth buffering. Compare speaker, Bluetooth and wired outputs separately.
+
+Host tests exercise all four parts, all seven engines, both sample rates, hard pan, mono mode and PCM16 channel equality. Device acceptance: verify centered single part via QWERTY and external MIDI, compare reference channels, confirm visible mixer status and reset, restart stream and app, check settings persist. Test latency separately.
