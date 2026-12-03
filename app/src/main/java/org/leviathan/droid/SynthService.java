@@ -55,9 +55,12 @@ public final class SynthService extends Service {
     private boolean adaptiveBuffer=true,scopeVisible=true;
     private long lastBufferAttempt=0;
     private String bufferNotice="";
+    private long audioTraceEpoch=0;
     private final Runnable poll=new Runnable(){
         public void run(){
             if(destroyed)return;
+            // Sample before recovery closes a failed stream and resets its state.
+            samplePerfetto();
             if(enabled){
                 int target=routeId();
                 if(rate>0&&(NativeAudio.fault()!=0||target<0||(target>0&&NativeAudio.device()!=target))){
@@ -172,7 +175,41 @@ public final class SynthService extends Service {
         if(foreground){stopForeground(STOP_FOREGROUND_REMOVE);foreground=false;}
         audioState="Stopped";
     }
-    private void closeAudio(){synchronized(state){NativeAudio.stop();rate=0;}}
+    // ATrace annotations appear alongside scheduler events in Perfetto.
+    // API 28 retains ordinary playback; app counters require API 29.
+    private static boolean tracing(){return Build.VERSION.SDK_INT>=29&&Trace.isEnabled();}
+    private void samplePerfetto(){
+        if(!tracing())return;
+        synchronized(state){
+            Trace.setCounter("LD.stream_epoch",audioTraceEpoch);
+            Trace.setCounter("LD.stream_active",rate>0?1:0);
+            if(rate<=0)return;
+            Trace.setCounter("LD.sample_rate_hz",rate);
+            Trace.setCounter("LD.initial_audio_tid",NativeAudio.callbackTid());
+            Trace.setCounter("LD.callback_count",NativeAudio.callbackCount());
+            Trace.setCounter("LD.mean_load_permille",NativeAudio.meanLoad());
+            Trace.setCounter("LD.peak_load_permille",NativeAudio.peakLoad());
+            Trace.setCounter("LD.over_budget_count",NativeAudio.deadlineMisses());
+            Trace.setCounter("LD.xruns",NativeAudio.xruns());
+            Trace.setCounter("LD.queue_drops",NativeAudio.dropped());
+            Trace.setCounter("LD.buffer_frames",NativeAudio.bufferFrames());
+            Trace.setCounter("LD.burst_frames",NativeAudio.burstFrames());
+            Trace.setCounter("LD.fault",NativeAudio.fault());
+            Trace.setCounter("LD.output_device",NativeAudio.device());
+        }
+    }
+    private int startTraced(int target,int mode,int bursts,int format,int requestedRate){
+        boolean trace=tracing();
+        if(trace)Trace.beginSection("LD.audio_start");
+        try{return NativeAudio.start(target,mode,bursts,format,requestedRate);}
+        finally{if(trace)Trace.endSection();}
+    }
+    private void closeAudio(){synchronized(state){
+        boolean trace=tracing();
+        if(trace)Trace.beginSection("LD.audio_stop");
+        try{NativeAudio.stop();rate=0;}
+        finally{if(trace)Trace.endSection();}
+    }}
     private void openAudio(){
         if(!enabled||!focused||rate>0)return;
         int target=routeId();
@@ -181,14 +218,14 @@ public final class SynthService extends Service {
             NativeAudio.setUserFrames(userFrames);
             if(!NativeAudio.setModel(model)){NativeAudio.setModel(null);modelState="Native validation failed; factory fallback";}
             effectiveMode=AudioPolicy.mode(audioMode,bluetoothAvailable(target));
-            int r=NativeAudio.start(target,effectiveMode,AudioPolicy.initialBursts(bufferChoice,effectiveMode),pcmChoice,RATE_REQUEST[rateChoice]);
+            int r=startTraced(target,effectiveMode,AudioPolicy.initialBursts(bufferChoice,effectiveMode),pcmChoice,RATE_REQUEST[rateChoice]);
             // Auto tries shared compatibility mode if low-latency open fails.
             // Never silently substitute a different explicitly selected device.
             if(r<=0&&audioMode==0&&effectiveMode==1){
-                effectiveMode=2;r=NativeAudio.start(target,2,AudioPolicy.initialBursts(bufferChoice,2),pcmChoice,RATE_REQUEST[rateChoice]);
+                effectiveMode=2;r=startTraced(target,2,AudioPolicy.initialBursts(bufferChoice,2),pcmChoice,RATE_REQUEST[rateChoice]);
             }
             if(r<=0){rate=0;audioState="Audio open failed ("+r+") / "+(pcmChoice==1?"PCM16":"Float")+" / requested "+(rateChoice==0?"native":RATE_REQUEST[rateChoice]+" Hz")+"; retrying";retryAt=SystemClock.elapsedRealtime()+1500;return;}
-            rate=r;previousXruns=NativeAudio.xruns();lastBufferAttempt=0;bufferGrowths=0;bufferNotice="";
+            rate=r;audioTraceEpoch++;previousXruns=NativeAudio.xruns();lastBufferAttempt=0;bufferGrowths=0;bufferNotice="";
             for(int c=0;c<4;c++){
                 NativeAudio.send(0xc0|c,params[c][0],0,0);
                 for(int k=1;k<5;k++)NativeAudio.send(0xb0|c,cc(k),params[c][k],0);
@@ -206,7 +243,11 @@ public final class SynthService extends Service {
         previousXruns=xruns;
         if(target>actual){
             lastBufferAttempt=now;
-            int result=NativeAudio.resizeBuffer(target);
+            boolean trace=tracing();
+            if(trace)Trace.beginSection("LD.buffer_resize");
+            int result;
+            try{result=NativeAudio.resizeBuffer(target);}
+            finally{if(trace)Trace.endSection();}
             if(result>actual){bufferGrowths++;bufferNotice="";}
             else bufferNotice="Buffer growth not granted";
         }
