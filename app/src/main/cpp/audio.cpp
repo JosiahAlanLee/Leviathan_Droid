@@ -1,6 +1,7 @@
 #include "transport.hpp"
 #include "output.hpp"
 #include "snapshot_mailbox.hpp"
+#include "callback_timing.hpp"
 #include <aaudio/AAudio.h>
 #include <jni.h>
 #include <atomic>
@@ -22,7 +23,10 @@ std::atomic<uint64_t> elapsedNs{0},renderedFrames{0},callbackCount{0};
 // Initial callback thread ID for correlating scheduler events in Perfetto.
 std::atomic<int> callbackTid{0};
 std::array<std::atomic<int>,7> voiceCounts{};
-std::atomic<bool> scopeEnabled{true};
+std::atomic<bool> scopeEnabled{false};
+ld::CallbackTiming callbackTiming;
+constexpr int64_t visualIntervalNs=100000000;
+int64_t lastScopePublishNs=0,lastVoicePublishNs=0;
 ld::SnapshotMailbox<int,15> modMailbox;
 ld::SnapshotMailbox<uint32_t,1> lanMailbox;
 std::atomic<uint64_t> lanInput{0}; // monotonic ms << 9 | code: 0 local, 1 absent, 2..257 word
@@ -123,7 +127,9 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
     if(cursor<frames)renderSegment(data,cursor,frames-cursor,test);
     referencePlaying.store(reference.active(),std::memory_order_relaxed);
     if(test&&!reference.active())synth->panic();
-    if(!test&&scopeEnabled.load(std::memory_order_relaxed)&&synth->traceVersion()!=lastTraceVersion){
+    if(!test&&scopeEnabled.load(std::memory_order_relaxed)&&
+       start-lastScopePublishNs>=visualIntervalNs&&synth->traceVersion()!=lastTraceVersion){
+        lastScopePublishNs=start;
         traceRevision.fetch_add(1);
         for(int c=0;c<4;c++)for(int i=0;i<128;i++)traceData[c*128+i].store(int(synth->trace(c,i)*32767));
         traceRevision.fetch_add(1);lastTraceVersion=synth->traceVersion();
@@ -143,16 +149,22 @@ aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t fram
     for(int c=0;c<4;c++)memoryCounts[c].store(int(synth->memoryCount(c)),std::memory_order_relaxed);
     tempo.store(synth->bpmMilli(),std::memory_order_relaxed);
     transport.store(synth->clockRunning()?1:0,std::memory_order_relaxed);
-    const auto counts=synth->activeEngineCounts();
-    for(int i=0;i<7;i++)voiceCounts[i].store(counts[i],std::memory_order_relaxed);
+    // Diagnostics do not need a voice scan at audio-buffer frequency.
+    if(start-lastVoicePublishNs>=visualIntervalNs){
+        lastVoicePublishNs=start;
+        const auto counts=synth->activeEngineCounts();
+        for(int i=0;i<7;i++)voiceCounts[i].store(counts[i],std::memory_order_relaxed);
+    }
     if(frames>0){
         const auto elapsed=uint64_t(std::max<int64_t>(0,nowNs()-start));
         elapsedNs.fetch_add(elapsed,std::memory_order_relaxed);
         renderedFrames.fetch_add(uint64_t(frames),std::memory_order_relaxed);
         callbackCount.fetch_add(1,std::memory_order_relaxed);
-        const int load=int(std::min(1000000.,double(elapsed)*rate/(double(frames)*1.e6)));
+        const double rawLoad=double(elapsed)*rate/(double(frames)*1.e6);
+        callbackTiming.record(elapsed,rawLoad);
+        const int load=int(std::min(1000000.,rawLoad));
         if(load>peakLoad.load(std::memory_order_relaxed))peakLoad.store(load,std::memory_order_relaxed);
-        if(load>1000)deadlineMisses.fetch_add(1,std::memory_order_relaxed);
+        if(rawLoad>1000.)deadlineMisses.fetch_add(1,std::memory_order_relaxed);
     }
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
@@ -161,6 +173,7 @@ void stop(){
     streamActive.store(false);
     if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
     callbackTid.store(0,std::memory_order_relaxed);
+    lastScopePublishNs=lastVoicePublishNs=0;
     // Callback is stopped; invalidate tickets before any subsequent start.
     modMailbox.invalidate();lanMailbox.invalidate();
     synth.reset();reference.stop();referenceCommand.store(-1);referencePlaying.store(false);traceRevision.fetch_add(1);for(auto &x:traceData)x.store(0);traceRevision.fetch_add(1);lastTraceVersion=0;for(auto &c:memoryCounts)c.store(0);for(auto &c:voiceCounts)c.store(0);pending.clear();clockPending.clear();notes.reset();clocks.reset();overflow.store(false);clockOverflow.store(false);recoverClock=false;recoveredSerial=0;
@@ -168,7 +181,7 @@ void stop(){
 }
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_start(JNIEnv*,jclass,jint device,jint mode,jint bursts,jint format,jint requestedRate){
-    stop();fault.store(0);dropped.store(0);peakLoad.store(0);deadlineMisses.store(0);elapsedNs.store(0);renderedFrames.store(0);callbackCount.store(0);
+    stop();fault.store(0);dropped.store(0);peakLoad.store(0);deadlineMisses.store(0);elapsedNs.store(0);renderedFrames.store(0);callbackCount.store(0);callbackTiming.reset();
     AAudioStreamBuilder* b=nullptr;
     auto rc=AAudio_createStreamBuilder(&b);if(rc!=AAUDIO_OK)return rc;
     AAudioStreamBuilder_setDirection(b,AAUDIO_DIRECTION_OUTPUT);
@@ -286,6 +299,14 @@ extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_meanLoad(
     return n?int(std::min(1000000.,double(elapsedNs.load(std::memory_order_relaxed))*rate/(double(n)*1.e6))):0;
 }
 extern "C" JNIEXPORT jlong JNICALL Java_org_leviathan_droid_NativeAudio_callbackCount(JNIEnv*,jclass){return jlong(callbackCount.load(std::memory_order_relaxed));}
+extern "C" JNIEXPORT jlongArray JNICALL Java_org_leviathan_droid_NativeAudio_callbackTiming(JNIEnv* env,jclass){
+    const auto summary=callbackTiming.summary();
+    std::array<jlong,6> out{};
+    std::copy(summary.begin(),summary.end(),out.begin());
+    jlongArray result=env->NewLongArray(out.size());
+    if(result)env->SetLongArrayRegion(result,0,out.size(),out.data());
+    return result;
+}
 extern "C" JNIEXPORT jintArray JNICALL Java_org_leviathan_droid_NativeAudio_engineVoices(JNIEnv* env,jclass){
     std::array<jint,7> counts{};
     for(int i=0;i<7;i++)counts[i]=voiceCounts[i].load(std::memory_order_relaxed);
