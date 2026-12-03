@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 #include <ctime>
+#include <unistd.h>
 namespace {
 AAudioStream* stream=nullptr;
 // Stream pointer and all producer state still protected by Java class monitor.
@@ -18,6 +19,8 @@ ld::Weights customWeights{};
 bool customLoaded=false;
 std::atomic<int> peakLoad{0},deadlineMisses{0};
 std::atomic<uint64_t> elapsedNs{0},renderedFrames{0},callbackCount{0};
+// Initial callback thread ID for correlating scheduler events in Perfetto.
+std::atomic<int> callbackTid{0};
 std::array<std::atomic<int>,7> voiceCounts{};
 std::atomic<bool> scopeEnabled{true};
 ld::SnapshotMailbox<int,15> modMailbox;
@@ -64,6 +67,9 @@ void renderSegment(void* data,int offset,int frames,bool test){
 }
 aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t frames){
     const int64_t start=nowNs();
+    // One TID lookup per stream, no trace writes or allocations in the callback.
+    if(callbackTid.load(std::memory_order_relaxed)==0)
+        callbackTid.store(gettid(),std::memory_order_relaxed);
     // Note generation only. Transport events have their own ring and heap,
     // so a panic cannot discard a queued Start/Stop/Continue/SPP or pulse.
     unsigned noteLimit=notes.snapshotHead(),clockLimit=clocks.snapshotHead();
@@ -154,6 +160,7 @@ void error(AAudioStream*,void*,aaudio_result_t e){fault.store(e);}
 void stop(){
     streamActive.store(false);
     if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);stream=nullptr;}
+    callbackTid.store(0,std::memory_order_relaxed);
     // Callback is stopped; invalidate tickets before any subsequent start.
     modMailbox.invalidate();lanMailbox.invalidate();
     synth.reset();reference.stop();referenceCommand.store(-1);referencePlaying.store(false);traceRevision.fetch_add(1);for(auto &x:traceData)x.store(0);traceRevision.fetch_add(1);lastTraceVersion=0;for(auto &c:memoryCounts)c.store(0);for(auto &c:voiceCounts)c.store(0);pending.clear();clockPending.clear();notes.reset();clocks.reset();overflow.store(false);clockOverflow.store(false);recoverClock=false;recoveredSerial=0;
@@ -215,6 +222,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_send(JNIE
         dropped.fetch_add(1);overflow.store(true,std::memory_order_release);
     }
 }
+extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_callbackTid(JNIEnv*,jclass){return callbackTid.load(std::memory_order_relaxed);}
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_fault(JNIEnv*,jclass){return fault.load();}
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_xruns(JNIEnv*,jclass){return stream?AAudioStream_getXRunCount(stream):-1;}
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_device(JNIEnv*,jclass){return stream?AAudioStream_getDeviceId(stream):0;}

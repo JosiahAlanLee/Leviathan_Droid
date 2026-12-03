@@ -25,6 +25,7 @@ final class NativeAudio {
     static synchronized native int resizeBuffer(int frames);
     static synchronized native int meanLoad();
     static synchronized native long callbackCount();
+    static synchronized native int callbackTid();
     static synchronized native int[] engineVoices();
     static synchronized native void setScopeEnabled(boolean on);
     static synchronized native void stop();
