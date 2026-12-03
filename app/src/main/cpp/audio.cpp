@@ -50,6 +50,9 @@ uint64_t sequence=0;
 int rate=48000;
 aaudio_format_t outputFormat=AAUDIO_FORMAT_PCM_FLOAT;
 ld::ReferenceTone reference;
+// One coherent mixer setting, applied by the audio writer at callback boundaries.
+static_assert(std::atomic<uint32_t>::is_always_lock_free,"stereo config must be lock-free");
+std::atomic<uint32_t> stereoConfig{ld::centeredStereo};
 std::atomic<int> referenceCommand{-1};
 std::atomic<bool> referencePlaying{false};
 std::array<float,512> pcmScratch{};
@@ -71,6 +74,7 @@ void renderSegment(void* data,int offset,int frames,bool test){
 }
 aaudio_data_callback_result_t render(AAudioStream*,void*,void* data,int32_t frames){
     const int64_t start=nowNs();
+    synth->setStereo(stereoConfig.load(std::memory_order_relaxed));
     // One TID lookup per stream, no trace writes or allocations in the callback.
     if(callbackTid.load(std::memory_order_relaxed)==0)
         callbackTid.store(gettid(),std::memory_order_relaxed);
@@ -234,6 +238,9 @@ extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_send(JNIE
     if(!notes.push({{s,a,b},when,++sequence,generation.load(std::memory_order_acquire)})){
         dropped.fetch_add(1);overflow.store(true,std::memory_order_release);
     }
+}
+extern "C" JNIEXPORT void JNICALL Java_org_leviathan_droid_NativeAudio_setStereo(JNIEnv*,jclass,jint a,jint b,jint c,jint d,jboolean mono){
+    stereoConfig.store(ld::packStereo(a,b,c,d,mono!=0),std::memory_order_relaxed);
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_callbackTid(JNIEnv*,jclass){return callbackTid.load(std::memory_order_relaxed);}
 extern "C" JNIEXPORT jint JNICALL Java_org_leviathan_droid_NativeAudio_fault(JNIEnv*,jclass){return fault.load();}
