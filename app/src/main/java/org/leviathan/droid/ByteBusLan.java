@@ -69,9 +69,28 @@ final class ByteBusLan {
         int port=Integer.parseInt(p);if(port<1||port>65535)throw new IOException("Invalid port");
         return new InetSocketAddress(InetAddress.getByAddress(ip),port);
     }
+    static final class Fields {
+        static final Fields DEFAULT=new Fields("127.0.0.1:9489","127.0.0.1:9488",3,2);
+        final String local,peer;
+        final int tx,rx;
+        Fields(String l,String p,int t,int r){local=l;peer=p;tx=t;rx=r;}
+        static Fields validate(String local,String peer,int tx,int rx)throws IOException{
+            String l=local==null?"":local.trim(),p=peer==null?"":peer.trim();
+            InetSocketAddress a=endpoint(l),b=endpoint(p);
+            if(a.equals(b)||tx<1||tx>65535||rx<1||rx>65535)
+                throw new IOException("Distinct endpoints, streams 1–65535, register 1–4 required");
+            return new Fields(l,p,tx,rx);
+        }
+        static Fields restore(String local,String peer,int tx,int rx){
+            try{return validate(local,peer,tx,rx);}
+            catch(IOException|RuntimeException e){return DEFAULT;}
+        }
+    }
     private final IntUnaryOperator source;
     private final IntConsumer input;
     private final Consumer<Boolean> enable;
+    private final Consumer<Fields> persist;
+    private volatile Fields fields;
     private volatile Session active;
     private volatile String status="Off";
     private static final class Reading {
@@ -87,13 +106,26 @@ final class ByteBusLan {
         }
         int word(){Reading r=reading;return System.nanoTime()-r.at<LEASE?r.word:-1;}
     }
-    ByteBusLan(IntUnaryOperator source,IntConsumer input,Consumer<Boolean> enable){this.source=source;this.input=input;this.enable=enable;}
+    ByteBusLan(IntUnaryOperator source,IntConsumer input,Consumer<Boolean> enable){
+        this(source,input,enable,Fields.DEFAULT,f->{});
+    }
+    ByteBusLan(IntUnaryOperator source,IntConsumer input,Consumer<Boolean> enable,Fields initial,Consumer<Fields> persist){
+        this.source=source;this.input=input;this.enable=enable;
+        this.fields=initial==null?Fields.DEFAULT:initial;
+        this.persist=persist==null?f->{}:persist;
+    }
+    Fields fields(){return fields;}
+    int activeRegister(){Session s=active;return s==null?0:s.reg;}
+    boolean activeInternal(){Session s=active;return s!=null&&s.internal;}
+    boolean activeVenom(){Session s=active;return s!=null&&s.venom;}
     String status(){return status;}
     boolean running(){return active!=null;}
     int venomInput(){Session s=active;return s==null||!s.venom?-1:(s.word()<0?-2:s.word());}
     synchronized void start(String local,String peer,int tx,int rx,int reg,boolean internal,boolean venom)throws IOException{
-        InetSocketAddress a=endpoint(local),b=endpoint(peer);
-        if(a.equals(b)||tx<1||tx>65535||rx<1||rx>65535||reg<0||reg>3)throw new IOException("Distinct endpoints, streams 1–65535, register 1–4 required");
+        Fields f=Fields.validate(local,peer,tx,rx);
+        if(reg<0||reg>3)throw new IOException("Distinct endpoints, streams 1–65535, register 1–4 required");
+        fields=f;persist.accept(f);
+        InetSocketAddress a=endpoint(f.local),b=endpoint(f.peer);
         stop();
         DatagramSocket socket=new DatagramSocket(null);
         try{socket.bind(a);socket.connect(b);socket.setSoTimeout(10);}

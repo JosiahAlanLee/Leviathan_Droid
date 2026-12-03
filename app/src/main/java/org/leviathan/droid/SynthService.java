@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.media.*;
 import android.media.midi.*;
+import android.net.wifi.WifiManager;
 import android.os.*;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -37,6 +38,9 @@ public final class SynthService extends Service {
     private AudioFocusRequest focus;
     private PowerManager power;
     private PowerManager.WakeLock wake;
+    private final Object wifiGuard=new Object();
+    private WifiManager wifi;
+    private WifiManager.WifiLock wifiLock;
     private SharedPreferences prefs;
     private boolean enabled=false,foreground=false,focused=false,focusRequested=false,destroyed=false;
     private int rate=0,epoch=0,selectedId=-1,preferredPort=0;
@@ -119,9 +123,15 @@ public final class SynthService extends Service {
         adaptiveBuffer=prefs.getBoolean("adaptiveBuffer",true);
         scopeVisible=prefs.getBoolean("scopeVisible",true);NativeAudio.setScopeEnabled(false);
         power=getSystemService(PowerManager.class);
+        wifi=getApplicationContext().getSystemService(WifiManager.class);
         audio=getSystemService(AudioManager.class);
         midi=getSystemService(MidiManager.class);
-        lan=new ByteBusLan(NativeAudio::lanWord,NativeAudio::setLanInput,NativeAudio::setLanEnabled);
+        ByteBusLan.Fields lanFields=ByteBusLan.Fields.restore(
+            prefs.getString("lanLocal",ByteBusLan.Fields.DEFAULT.local),
+            prefs.getString("lanPeer",ByteBusLan.Fields.DEFAULT.peer),
+            prefs.getInt("lanTx",ByteBusLan.Fields.DEFAULT.tx),
+            prefs.getInt("lanRx",ByteBusLan.Fields.DEFAULT.rx));
+        lan=new ByteBusLan(NativeAudio::lanWord,NativeAudio::setLanInput,this::setLanEnabled,lanFields,this::saveLanFields);
         venom=new VenomBridge(midi,lan);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -169,9 +179,34 @@ public final class SynthService extends Service {
         else if(change==AudioManager.AUDIOFOCUS_LOSS){end();audioState="Audio focus lost; tap Start";stopSelf();}
         else{focused=false;closeAudio();audioState="Audio focus paused";}
     }
+    @SuppressWarnings("deprecation")
+    private static int wifiLockMode(){
+        return Build.VERSION.SDK_INT>=29?WifiManager.WIFI_MODE_FULL_LOW_LATENCY:WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+    }
+    private void setLanEnabled(boolean active){
+        NativeAudio.setLanEnabled(active);
+        synchronized(wifiGuard){
+            if(active){
+                if(wifi!=null){
+                    if(wifiLock==null){
+                        wifiLock=wifi.createWifiLock(wifiLockMode(),"LeviathanDroid:bytebus");
+                        if(wifiLock!=null)wifiLock.setReferenceCounted(false);
+                    }
+                    if(wifiLock!=null&&!wifiLock.isHeld())wifiLock.acquire();
+                }
+            }else if(wifiLock!=null&&wifiLock.isHeld()){
+                wifiLock.release();
+            }
+        }
+    }
+    private void saveLanFields(ByteBusLan.Fields f){
+        prefs.edit().putString("lanLocal",f.local).putString("lanPeer",f.peer)
+            .putInt("lanTx",f.tx).putInt("lanRx",f.rx).apply();
+    }
     private void end(){
         enabled=false;focused=false;
         if(lan!=null)lan.stop();
+        synchronized(wifiGuard){if(wifiLock!=null&&wifiLock.isHeld())wifiLock.release();wifiLock=null;}
         if(venom!=null)venom.panic();
         closeAudio();if(focusRequested&&audio!=null)audio.abandonAudioFocusRequest(focus);
         focusRequested=false;
