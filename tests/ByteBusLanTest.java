@@ -11,6 +11,15 @@ public final class ByteBusLanTest{
         check(p.getAsBoolean());
     }
     public static void main(String[] args)throws Exception{
+        byte[] health=ByteBusLan.healthWire(3,0x1234,1,2,3,4,new long[]{5,6,7,900});
+        java.nio.ByteBuffer hb=java.nio.ByteBuffer.wrap(health).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        check(health.length==64&&health[0]=='B'&&health[1]=='B'&&health[2]=='C'&&health[3]=='1');
+        check(health[4]==3&&health[5]==3&&(hb.getShort(6)&65535)==0x1234);
+        check(hb.getLong(8)==1&&hb.getLong(16)==2&&hb.getLong(24)==3&&hb.getLong(32)==4);
+        check(hb.getLong(40)==5&&hb.getLong(48)==6&&hb.getInt(56)==7&&hb.getInt(60)==900);
+        byte[] absent=ByteBusLan.healthWire(0,1,1,1,0,0,null);
+        for(int i=40;i<64;i++)check(absent[i]==(byte)255);
+        check(ByteBusLan.Frame.decode(health,64)==null);
         byte[] vector={0x42,0x42,0x4c,0x31,1,0,0x34,0x12,1,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0};
         ByteBusLan.Frame f=new ByteBusLan.Frame(0,0x1234,1,2,3,4);
         check(Arrays.equals(f.encode(),vector));check(ByteBusLan.Frame.decode(vector,40).word==0);check(ByteBusLan.Frame.decode(vector,39)==null);
