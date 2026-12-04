@@ -8,11 +8,25 @@ import java.util.Arrays;
 import java.util.function.IntConsumer;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** ByteBus LAN v1: opt-in private IPv4 state transport. Socket worker only.
  * Input values: -1 local/no alias, -2 remote selected but disconnected, 0..255 valid. */
 final class ByteBusLan {
     static final int SIZE=40;
+    static byte[] healthWire(int flags,int stream,long session,long seq,long micros,long received,long[] metrics){
+        long callbacks=-1,misses=-1;int xruns=-1,load=-1;
+        if(metrics!=null&&metrics.length==4){
+            callbacks=metrics[0]>=0?metrics[0]:-1;
+            misses=metrics[1]>=0?metrics[1]:-1;
+            xruns=metrics[2]>=0&&metrics[2]<0xffffffffL?(int)metrics[2]:-1;
+            load=metrics[3]>=0&&metrics[3]<=4000?(int)metrics[3]:-1;
+        }
+        return ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+            .put(new byte[]{'B','B','C','1'}).put((byte)3).put((byte)flags).putShort((short)stream)
+            .putLong(session).putLong(seq).putLong(micros).putLong(received)
+            .putLong(callbacks).putLong(misses).putInt(xruns).putInt(load).array();
+    }
     static final long LEASE=750_000_000L, PERIOD=40_000_000L;
     static final class Frame {
         final int word,stream;
@@ -90,6 +104,8 @@ final class ByteBusLan {
     private final IntConsumer input;
     private final Consumer<Boolean> enable;
     private final Consumer<Fields> persist;
+    private volatile Supplier<long[]> healthMetrics=()->null;
+    void setHealthMetrics(Supplier<long[]> supplier){healthMetrics=supplier==null?()->null:supplier;}
     private volatile Fields fields;
     private volatile Session active;
     private volatile String status="Off";
@@ -148,7 +164,7 @@ final class ByteBusLan {
         }
     }
     private void loop(Session s){
-        Receiver receiver=new Receiver();long seq=0,next=0;int lastRx=-1;
+        Receiver receiver=new Receiver();long seq=0,next=0,healthSeq=0,nextHealth=0,accepted=0;int lastRx=-1;
         byte[] bytes=new byte[SIZE+1];DatagramPacket incoming=new DatagramPacket(bytes,bytes.length);
         try{
             while(active==s){
@@ -165,10 +181,21 @@ final class ByteBusLan {
                     Frame f=Frame.decode(bytes,incoming.getLength());
                     long received=System.nanoTime();
                     if(f!=null&&incoming.getSocketAddress().equals(s.peer)&&f.stream==s.rx&&receiver.accept(f,received)){
+                        if(accepted<Long.MAX_VALUE)accepted++;
                         lastRx=f.word;received(s,f.word,received);
                     }
                 }catch(SocketTimeoutException|PortUnreachableException ignored){}
                 if(lastRx>=0&&receiver.word(System.nanoTime())<0){lastRx=-1;received(s,-1,System.nanoTime());}
+                now=System.nanoTime();
+                if(now>=nextHealth&&active==s){
+                    nextHealth=now+1_000_000_000L;
+                    if(healthSeq<Long.MAX_VALUE)healthSeq++;
+                    long[] metrics=null;
+                    try{metrics=healthMetrics.get();}catch(RuntimeException ignored){}
+                    int flags=(s.internal||s.venom?1:0)|(receiver.word(now)>=0?2:0);
+                    byte[] health=healthWire(flags,s.tx,s.id,healthSeq,Math.max(0,(now-s.start)/1000),accepted,metrics);
+                    try{s.socket.send(new DatagramPacket(health,health.length,s.peer));}catch(IOException ignored){}
+                }
             }
         }catch(IOException|RuntimeException e){
             synchronized(this){if(active==s){stop();status="LAN stopped: "+e.getClass().getSimpleName();}}
