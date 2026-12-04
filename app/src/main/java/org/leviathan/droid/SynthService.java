@@ -132,6 +132,12 @@ public final class SynthService extends Service {
             prefs.getInt("lanTx",ByteBusLan.Fields.DEFAULT.tx),
             prefs.getInt("lanRx",ByteBusLan.Fields.DEFAULT.rx));
         lan=new ByteBusLan(NativeAudio::lanWord,NativeAudio::setLanInput,this::setLanEnabled,lanFields,this::saveLanFields);
+        // Read existing counters on the network worker, never the audio callback.
+        lan.setHealthMetrics(()->{
+            long[] timing=NativeAudio.callbackTiming();
+            return new long[]{NativeAudio.callbackCount(),NativeAudio.deadlineMisses(),
+                NativeAudio.xruns(),timing!=null&&timing.length>=6?timing[5]:-1};
+        });
         venom=new VenomBridge(midi,lan);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
