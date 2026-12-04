@@ -164,8 +164,8 @@ final class ByteBusLan {
         }
     }
     private void loop(Session s){
-        Receiver receiver=new Receiver();long seq=0,next=0,healthSeq=0,nextHealth=0,accepted=0;int lastRx=-1;
-        byte[] bytes=new byte[SIZE+1];DatagramPacket incoming=new DatagramPacket(bytes,bytes.length);
+        Receiver receiver=new Receiver();long seq=0,next=0,healthSeq=0,nextHealth=0,accepted=0;int lastRx=-1;boolean healthRequested=false;
+        byte[] bytes=new byte[65];DatagramPacket incoming=new DatagramPacket(bytes,bytes.length);
         try{
             while(active==s){
                 long now=System.nanoTime();
@@ -178,6 +178,13 @@ final class ByteBusLan {
                 }
                 try{
                     incoming.setLength(bytes.length);s.socket.receive(incoming);
+                    if(incoming.getSocketAddress().equals(s.peer)&&incoming.getLength()==40
+                        &&bytes[0]=='B'&&bytes[1]=='B'&&bytes[2]=='Q'&&bytes[3]=='1'&&bytes[4]==0&&bytes[5]==0){
+                        ByteBuffer probe=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+                        boolean reserved=true;
+                        for(int i=16;i<40;i++)if(bytes[i]!=0)reserved=false;
+                        if(reserved&&(probe.getShort(6)&65535)==s.tx&&probe.getLong(8)==s.id)healthRequested=true;
+                    }
                     Frame f=Frame.decode(bytes,incoming.getLength());
                     long received=System.nanoTime();
                     if(f!=null&&incoming.getSocketAddress().equals(s.peer)&&f.stream==s.rx&&receiver.accept(f,received)){
@@ -187,7 +194,8 @@ final class ByteBusLan {
                 }catch(SocketTimeoutException|PortUnreachableException ignored){}
                 if(lastRx>=0&&receiver.word(System.nanoTime())<0){lastRx=-1;received(s,-1,System.nanoTime());}
                 now=System.nanoTime();
-                if(now>=nextHealth&&active==s){
+                if(healthRequested&&now>=nextHealth&&active==s){
+                    healthRequested=false;
                     nextHealth=now+1_000_000_000L;
                     if(healthSeq<Long.MAX_VALUE)healthSeq++;
                     long[] metrics=null;
