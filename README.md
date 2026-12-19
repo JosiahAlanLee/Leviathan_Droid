@@ -130,6 +130,12 @@ editor, the kernel backport script and a privacy audit of the public history.
 
 ## License
 
-No license file has been added at the root of this repository yet. The OTIS
-ROM bank design is adapted from Leviathan, whose BSD-3-Clause license is
-included at `app/src/main/assets/Leviathan-LICENSE.txt` and ships in the APK.
+Leviathan Droid is licensed under [BSD-3-Clause](LICENSE). Two parts carry
+other terms:
+
+- The OTIS ROM bank design is adapted from Leviathan. Its BSD-3-Clause license
+  is included at `app/src/main/assets/Leviathan-LICENSE.txt` and ships in the
+  APK.
+- `kernel/venom/` holds a patch against the Linux kernel's
+  `sound/usb/quirks.c`. The patch is a derivative of that file and is covered
+  by the kernel's GPL-2.0 terms, not by the license above.
