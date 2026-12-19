@@ -1,40 +1,135 @@
-# Leviathan Droid — Wave 10.1 / hybrid stabilization
+# Leviathan Droid
 
-Four-part external-MIDI synthesizer for stock Android and Zaquencer. This is an instrument-runtime prototype; see hardware acceptance before live use. No tracker or root. Optional ByteBus LAN is disabled by default.
+A four-part synthesizer for stock Android, played from external MIDI. It was
+built for use with a Zaquencer and needs no root. There is no tracker; for
+that, see [Leviathan](https://github.com/JosiahAlanLee/Leviathan).
 
-Open this project in Android Studio with JDK 17, SDK 35, NDK 27.0.12077973, CMake 3.22.1 and Gradle 8.9. Build with installed Gradle: gradle :app:assembleDebug. Install app/build/outputs/apk/debug/app-debug.apk. No Gradle wrapper is committed yet.
+**Status: Wave 10.1, an instrument-runtime prototype at version 0.1.0.** Read
+the device acceptance checks in the [design contract](docs/ROADMAP.md) before
+using it live.
 
-Hold each part's audition button to test without MIDI. For Zaquencer, set tracks to MIDI channels 1–4 and the two modulation lanes to CC16/17. Seven engines: folded phase, FM, inharmonic additive, phase feedback, OTIS-inspired ROM scan, Twin scan and programmable graph. Eight voices per part. Tap Start instrument to start the foreground playback service. Screen can be turned off; Stop instrument or the notification Stop action releases audio and wake lock. Select an explicit audio output to wait for that route if disconnected; Android default follows system routing. CC18 sets beat-synchronized tremolo depth (zero by default); external MIDI Start/Continue plus clock enable it. Incoming CCs update the UI; Save performance persists the current settings. Panic clears scheduled events and voices.
+## What it does
 
-See docs/WAVE3.md for the program editor, macro matrix, user frame WAV format and acceptance checks.
+- Four parts on MIDI channels 1 to 4, eight voices each.
+- Seven engines: folded phase, FM, inharmonic additive, phase feedback,
+  OTIS-inspired ROM scan, Twin scan and a programmable graph.
+- Plays with the screen off, from a foreground playback service.
+- Performance banks, MIDI learn, patch evolution, audio memory with granular
+  playback, and a small learned spectrum source. Each is described in its
+  wave note below.
+- Optional [ByteBus LAN](docs/BYTEBUS_LAN.md), disabled by default.
 
-Wave 4: see docs/WAVE4.md for cross-part feedback, byte registers, deterministic generators and coupled performances. Coupling is off by default.
+## Build and install
 
-Wave 5 adds the Neural spectrum graph source, a factory-trained synthetic spectral decoder, custom LDN1 model import and workstation training tools. See docs/WAVE5.md.
+There are no prebuilt downloads in this repository. CI uploads a debug APK as
+an artifact on each run.
 
-Wave 6 adds four 16-slot performance banks, MIDI learn, input channel mapping, optional remote recall, patch exchange and per-part tremolo divisions. See docs/WAVE6.md.
+You need JDK 17, Android SDK 35, NDK 27.0.12077973, CMake 3.22.1 and Gradle
+8.9. No Gradle wrapper is committed, so use an installed Gradle or open the
+project in Android Studio.
 
-Wave 7: four volatile two-second internal audio memories, granular playback and short-window spectral imprint. See docs/WAVE7.md.
+```sh
+gradle :app:assembleDebug
+```
 
-Wave 8: deterministic patch evolution, scoped mutations, morph/crossover, parent audition, promotion and explicit accept/restore. See docs/WAVE8.md. No schema change.
+Install `app/build/outputs/apk/debug/app-debug.apk`. The app requires Android
+9 (API 28) or newer and a device with MIDI support.
 
-Wave 9: responsive one/two/four-column instrument panel, live part scopes, matrix overview, quick banks and learned recurrent spectrum. See docs/WAVE9.md.
+## Play it
 
-Stabilization: Bluetooth-aware shared compatibility mode, configurable/adaptive buffers, route names, mean/peak callback diagnostics, isolated host engine benchmark and interface scaling. See docs/STABILIZATION.md.
+1. Tap **Start instrument** to start the foreground playback service. The
+   screen can then be turned off.
+2. Hold a part's audition button to hear it without MIDI.
+3. For a Zaquencer, set the tracks to MIDI channels 1 to 4 and the two
+   modulation lanes to CC16 and CC17.
+4. **Stop instrument**, or the notification's Stop action, releases audio and
+   the wake lock.
 
-Host smoke tests:
-- c++ -std=c++17 -O2 tests/memory_test.cpp -o /tmp/ld-memory && /tmp/ld-memory
-- c++ -std=c++17 -O2 tests/neural_test.cpp -o /tmp/ld-neural && /tmp/ld-neural
-- c++ -std=c++17 -O2 tests/coupling_test.cpp -o /tmp/ld-coupling && /tmp/ld-coupling
-- c++ -std=c++17 -O2 tests/program_test.cpp -o /tmp/ld-program && /tmp/ld-program
-- c++ -std=c++17 -O2 tests/runtime_test.cpp -o /tmp/ld-runtime && /tmp/ld-runtime
-- c++ -std=c++17 -O2 tests/synth_test.cpp -o /tmp/ld-test && /tmp/ld-test
-- javac -d /tmp/ld-java app/src/main/java/org/leviathan/droid/MidiParser.java tests/MidiParserTest.java && java -cp /tmp/ld-java org.leviathan.droid.MidiParserTest
+Other controls:
 
-See docs/ROADMAP.md for design decisions and device acceptance checks.
+- **Audio output:** select an explicit output to wait for that route if it is
+  disconnected. The Android default follows system routing.
+- **Tremolo:** CC18 sets beat-synchronized tremolo depth, zero by default.
+  External MIDI Start or Continue plus clock enables it.
+- **Saving:** incoming CCs update the UI. **Save performance** persists the
+  current settings.
+- **Panic:** clears scheduled events and voices.
 
-Transport continuity fix: [docs/TRANSPORT.md](docs/TRANSPORT.md) documents local flush versus real MIDI transport reset and mid-song recall regression tests.
+## Guides
 
-Wave 9.2: optimized native debug builds and USB PCM16/float, sample-rate and isolated reference-tone diagnostics. See [docs/MBOX.md](docs/MBOX.md).
+### Features, in the order they were added
 
-Wave 10 / 10.1: [hybrid Venom editor](docs/HYBRID_VENOM.md), [USB quirk backport](kernel/venom/README.md) and [ByteBus LAN](docs/BYTEBUS_LAN.md). Manual MIDI disconnect, bounded LFO/fine-tuning coupling and service-safe editor restoration.
+| Wave | Adds | Guide |
+| --- | --- | --- |
+| 2 | Instrument runtime: foreground service, wake lock, audio focus | [WAVE2](docs/WAVE2.md) |
+| 3 | Program editor, macro matrix, user frame WAV format | [WAVE3](docs/WAVE3.md) |
+| 4 | Cross-part feedback, byte registers, deterministic generators, coupled performances (off by default) | [WAVE4](docs/WAVE4.md) |
+| 5 | Neural spectrum graph source, custom LDN1 model import, workstation training tools | [WAVE5](docs/WAVE5.md) |
+| 6 | Four 16-slot performance banks, MIDI learn, input channel mapping, optional remote recall, patch exchange, per-part tremolo divisions | [WAVE6](docs/WAVE6.md) |
+| 7 | Four volatile two-second audio memories, granular playback, short-window spectral imprint | [WAVE7](docs/WAVE7.md) |
+| 8 | Patch evolution: scoped mutations, morph and crossover, parent audition, explicit accept and restore | [WAVE8](docs/WAVE8.md) |
+| 9 | Responsive one, two or four-column panel, live part scopes, matrix overview, quick banks, learned recurrent spectrum | [WAVE9](docs/WAVE9.md) |
+| 10 | Hybrid Venom editor, ByteBus LAN | [HYBRID_VENOM](docs/HYBRID_VENOM.md) · [BYTEBUS_LAN](docs/BYTEBUS_LAN.md) |
+| 10.1 | Manual MIDI disconnect, bounded LFO and fine-tuning coupling, service-safe editor restoration | [HYBRID_VENOM](docs/HYBRID_VENOM.md) · [NATIVE_CONCURRENCY](docs/NATIVE_CONCURRENCY.md) |
+
+### Playing and setup
+
+- [Pocket QWERTY instrument](docs/TYPING_KEYBOARD.md): play from a Bluetooth
+  or USB keyboard.
+- [Stereo mixer and channel diagnostics](docs/STEREO.md)
+- [MIDI transport continuity](docs/TRANSPORT.md): local flush versus a real
+  MIDI transport reset.
+
+### Audio trouble
+
+- [Runtime stabilization](docs/STABILIZATION.md): Bluetooth-aware
+  compatibility mode, configurable and adaptive buffers, callback diagnostics.
+- [USB audio diagnostics](docs/MBOX.md) (Wave 9.2): optimized native debug
+  builds, PCM16 and float, sample rate, and an isolated reference tone.
+- [Perfetto laboratory](docs/PERFETTO.md): record traces with
+  `tools/record-perfetto.sh`.
+
+### Design
+
+- [Design contract and device acceptance checks](docs/ROADMAP.md)
+- [Native concurrency boundary](docs/NATIVE_CONCURRENCY.md)
+
+## Also in this repository
+
+| Path | Contents |
+| --- | --- |
+| [venom-editor/](venom-editor/README.md) | A separate Android app, `org.leviathan.venom`, that edits an M-Audio Venom over MIDI. No audio path or network. Build with `gradle -p venom-editor :app:assembleDebug`. |
+| [kernel/venom/](kernel/venom/README.md) | A source-only USB audio quirk backport for the Venom on Pixel 9 family kernels. Not a flashable kernel or an installer. |
+| `tools/` | Spectral model training (`train_spectral.py`), single-cycle conversion (`cycles_to_csv.py`) and Perfetto recording. |
+
+## Tests
+
+The tests run on a workstation and need no Android device.
+
+Every C++ test is a single file. This runs all of them:
+
+```sh
+for t in tests/*_test.cpp; do
+  c++ -std=c++17 -O2 -Wall -Wextra -pthread "$t" -o "/tmp/ld-$(basename "$t" .cpp)" \
+    && "/tmp/ld-$(basename "$t" .cpp)" || break
+done
+```
+
+Each Java test compiles with the few source files it covers, for example:
+
+```sh
+javac -d /tmp/ld-java app/src/main/java/org/leviathan/droid/MidiParser.java tests/MidiParserTest.java \
+  && java -cp /tmp/ld-java org.leviathan.droid.MidiParserTest
+```
+
+The full list of commands, including the source files each Java test needs
+and the engine benchmark, is in
+[.github/workflows/android.yml](.github/workflows/android.yml). CI runs that
+list and builds the APK on every push. Three more workflows cover the Venom
+editor, the kernel backport script and a privacy audit of the public history.
+
+## License
+
+No license file has been added at the root of this repository yet. The OTIS
+ROM bank design is adapted from Leviathan, whose BSD-3-Clause license is
+included at `app/src/main/assets/Leviathan-LICENSE.txt` and ships in the APK.
