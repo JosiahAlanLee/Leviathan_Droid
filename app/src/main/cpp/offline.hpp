@@ -238,33 +238,33 @@ inline bool renderScore(const Performance& performance, const Score& score,
             const auto& change=score.tempos[tempoIndex++];
             if(change.tick<previousTick)
                 return offlineError(error,"unordered MIDI tempo map");
-            elapsed+=long double(change.tick-previousTick)*microseconds/
-                (long double(score.division)*1000000.0L);
+            elapsed+=static_cast<long double>(change.tick-previousTick)*microseconds/
+                (static_cast<long double>(score.division)*1000000.0L);
             previousTick=change.tick;
             microseconds=change.microseconds;
         }
-        const long double seconds=elapsed+long double(tick-previousTick)*microseconds/
-            (long double(score.division)*1000000.0L);
+        const long double seconds=elapsed+static_cast<long double>(tick-previousTick)*microseconds/
+            (static_cast<long double>(score.division)*1000000.0L);
         const long double frame=seconds*rate;
         if(frame>maxFrames)
             return offlineError(error,"MIDI event exceeds the two-minute render limit");
         frames[i]=uint64_t(std::llround(frame));
     }
     const uint64_t lastFrame=frames.empty()?0:frames.back();
-    const long double total=long double(lastFrame)+std::llround(tailSeconds*rate)+1.0L;
+    const long double total=static_cast<long double>(lastFrame)+std::llround(tailSeconds*rate)+1.0L;
     if(total>maxFrames)
         return offlineError(error,"render exceeds the two-minute limit");
     const uint64_t totalFrames=uint64_t(total);
     std::vector<int16_t> rendered;
     rendered.reserve(size_t(totalFrames*2));
-    Synth synth(float(rate));
+    Synth synth{float(rate)};
     applyPerformance(synth,performance);
     std::array<float,512> buffer{};
     size_t next=0;
     uint64_t cursor=0;
     while(cursor<totalFrames) {
         while(next<score.events.size() && frames[next]<=cursor) {
-            const int64_t ns=int64_t(long double(frames[next])*1000000000.0L/rate);
+            const int64_t ns=int64_t(static_cast<long double>(frames[next])*1000000000.0L/rate);
             synth.timedEvent(score.events[next].event,ns);
             next++;
         }
