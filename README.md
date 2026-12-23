@@ -79,6 +79,8 @@ Other controls:
 - [Stereo mixer and channel diagnostics](docs/STEREO.md)
 - [MIDI transport continuity](docs/TRANSPORT.md): local flush versus a real
   MIDI transport reset.
+- [Offline performance and MIDI renderer](docs/OFFLINE_RENDER.md): render a
+  saved performance and Standard MIDI File to deterministic stereo PCM16 WAV.
 
 ### Audio trouble
 
@@ -100,7 +102,7 @@ Other controls:
 | --- | --- |
 | [venom-editor/](venom-editor/README.md) | A separate Android app, `org.leviathan.venom`, that edits an M-Audio Venom over MIDI. No audio path or network. Build with `gradle -p venom-editor :app:assembleDebug`. |
 | [kernel/venom/](kernel/venom/README.md) | A source-only USB audio quirk backport for the Venom on Pixel 9 family kernels. Not a flashable kernel or an installer. |
-| `tools/` | Spectral model training (`train_spectral.py`), single-cycle conversion (`cycles_to_csv.py`) and Perfetto recording. |
+| `tools/` | Spectral model training (`train_spectral.py`), single-cycle conversion (`cycles_to_csv.py`), offline performance/MIDI rendering (`render_performance.cpp`) and Perfetto recording. |
 
 ## Tests
 
