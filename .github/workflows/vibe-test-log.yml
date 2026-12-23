@@ -1,0 +1,30 @@
+name: Vibe host test log
+on:
+  push:
+    paths: [.github/workflows/vibe-test-log.yml]
+permissions:
+  contents: write
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture offline renderer diagnostics
+        run: |
+          set +e
+          {
+            c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/offline_render_test.cpp -o /tmp/ld-offline
+            echo TEST_COMPILE_EXIT:$?
+            /tmp/ld-offline
+            echo TEST_RUN_EXIT:$?
+            c++ -std=c++17 -O2 -Wall -Wextra -Werror tools/render_performance.cpp -o /tmp/ld-render
+            echo TOOL_COMPILE_EXIT:$?
+          } > vibe-test-output.log 2>&1
+          cat vibe-test-output.log
+      - name: Publish diagnostic log
+        run: |
+          git config user.name vibe-diagnostic
+          git config user.email vibe-diagnostic@localhost
+          git add vibe-test-output.log
+          git commit -m 'Temporary host test diagnostic'
+          git push origin HEAD:feat/offline-performance-render
