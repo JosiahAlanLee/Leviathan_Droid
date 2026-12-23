@@ -37,6 +37,8 @@ jobs:
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/output_test.cpp -o /tmp/ld-output && /tmp/ld-output
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/stereo_test.cpp -o /tmp/ld-stereo && /tmp/ld-stereo
       - run: c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/callback_timing_test.cpp -o /tmp/ld-timing && /tmp/ld-timing
+      - run: c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/offline_render_test.cpp -o /tmp/ld-offline && /tmp/ld-offline
+      - run: c++ -std=c++17 -O2 -Wall -Wextra -Werror tools/render_performance.cpp -o /tmp/ld-render
   apk:
     runs-on: ubuntu-latest
     steps:
