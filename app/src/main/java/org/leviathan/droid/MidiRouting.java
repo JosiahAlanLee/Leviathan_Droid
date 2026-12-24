@@ -3,6 +3,7 @@ package org.leviathan.droid;
 /** External MIDI only. Native parts remain 0–3, including UI audition. */
 final class MidiRouting {
     static final int[] DEFAULT_CC={16,17,18,7};
+    static final int SUSTAIN=64;
     private final int[] channel={1,2,3,4}; // 0=off, otherwise 1-based
     private final int[][] controls=new int[4][4];
     MidiRouting(){for(int p=0;p<4;p++)reset(p);}
@@ -31,10 +32,11 @@ final class MidiRouting {
         int m=0;for(int i=0;i<4;i++)if(channel[i]==external)m|=1<<i;
         return m;
     }
-    /** Map CC to the fixed native destination, or -1 for ignored. Safety CCs pass. */
+    /** Map CC to the fixed native destination, or -1 for ignored. Safety CCs pass, and
+     *  so does the sustain pedal unless CC64 was learned as a control. */
     int translate(int part,int cc){
         if(cc==120||cc==121||cc==123)return cc;
         for(int i=0;i<4;i++)if(controls[part][i]==cc)return DEFAULT_CC[i];
-        return -1;
+        return cc==SUSTAIN?cc:-1;
     }
 }

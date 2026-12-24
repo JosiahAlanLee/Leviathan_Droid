@@ -585,6 +585,10 @@ public final class SynthService extends Service {
                 learnStatus="Part "+(learnPart+1)+" learned CC"+a;
                 learnPart=-1;
                 persistRoutingLocked();
+                // This message is consumed and later ones move the learned control, so
+                // lift the pedal now or notes it holds would never end.
+                if(a==MidiRouting.SUSTAIN)for(int part=0;part<4;part++)
+                    if((mask&(1<<part))!=0)dispatchLocked(176|part,a,0,time);
                 // Learning itself must not jump any destination or affect layered parts.
                 return;
             }

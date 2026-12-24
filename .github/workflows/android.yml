@@ -12,6 +12,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/synth_test.cpp -o /tmp/ld-test && /tmp/ld-test
+      - run: c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/sustain_test.cpp -o /tmp/ld-sustain && /tmp/ld-sustain
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/runtime_test.cpp -o /tmp/ld-runtime && /tmp/ld-runtime
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/program_test.cpp -o /tmp/ld-program && /tmp/ld-program
       - run: c++ -std=c++17 -O2 -Wall -Wextra tests/coupling_test.cpp -o /tmp/ld-coupling && /tmp/ld-coupling
