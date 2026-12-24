@@ -39,6 +39,10 @@ public class PerformanceTest {
         check(!r.setCC(1,1,74));check(!r.setCC(1,1,120));check(!r.setCC(1,1,32));
         check(r.translate(1,123)==123);r.restore(1,new int[]{71,72,73,74});check(r.translate(1,74)==7);
         r.restore(1,new int[]{71,71,73,74});check(r.translate(1,16)==16);
+        for(int i=0;i<4;i++)check(r.translate(i,64)==64);
+        check(r.translate(0,65)==-1);
+        check(r.setCC(0,2,64));check(r.translate(0,64)==18);check(r.translate(1,64)==64);
+        r.reset(0);check(r.translate(0,64)==64);
         System.out.println("Performance schema, bank keys and MIDI routing tests passed");
     }
 }
