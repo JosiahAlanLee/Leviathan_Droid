@@ -17,10 +17,10 @@ public class PerformanceTest {
         int[][] p=new int[4][];
         for(int i=0;i<4;i++){p[i]=Program.DEFAULT.clone();p[i][0]=i+3;p[i][9]=6;p[i][37]=i;}
         byte[] b=PerformanceFile.encode(p);
-        check(b.length==186);
+        check(b.length==202);
         check(Arrays.deepEquals(p,PerformanceFile.decode(PerformanceFile.read(new ByteArrayInputStream(b)))));
-        for(int schema=1;schema<=5;schema++){
-            int n=schema==1?25:schema==2?36:schema==3?37:schema==4?38:43;
+        for(int schema=1;schema<=6;schema++){
+            int n=schema==1?25:schema==2?36:schema==3?37:schema==4?38:schema==5?43:44;
             byte[] old=new byte[6+4*n+4];System.arraycopy(b,0,old,0,4);old[4]=(byte)schema;old[5]=(byte)n;
             for(int i=0;i<4;i++)System.arraycopy(b,6+i*Program.COUNT,old,6+i*n,n);
             crc(old);int[][] decoded=PerformanceFile.decode(old);
