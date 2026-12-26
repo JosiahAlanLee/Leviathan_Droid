@@ -31,6 +31,7 @@ struct Part {
 };
 struct Voice {
     bool active=false, gate=false;
+    bool decaying=false; // attack finished, falling to the sustain level
     bool sustained=false; // key released, gate held open by the pedal
     int note=0, part=0;
     uint64_t age=0;
@@ -157,8 +158,13 @@ public:
     }
     void render(float* out,int frames){
         const float smooth=1.f-std::exp(-1.f/(.012f*sr));
-        const float attack=1.f-std::exp(-1.f/(.004f*sr));
-        const float release=std::exp(-1.f/(.085f*sr));
+        struct Envelope{float attack,decay,sustain,release;};
+        std::array<Envelope,4> envelope{};
+        for(int i=0;i<4;i++){
+            const auto &e=parts[i].program.v;
+            envelope[i]={1.f-std::exp(-1.f/(attackTime(e[44])*sr)),1.f-std::exp(-1.f/(decayTime(e[45])*sr)),
+                sustainLevel(e[46]),std::exp(-1.f/(decayTime(e[47])*sr))};
+        }
         const float stealDecay=std::exp(-1.f/(.003f*sr)),dcCoef=1-std::exp(-twopi*12/sr);
         std::array<float,4> bend{};
         for(int i=0;i<4;i++)bend[i]=std::pow(2.f,parts[i].bend/6.f);
@@ -209,8 +215,13 @@ public:
             for(auto &v:voices){
                 if(!v.active)continue;
                 auto &p=parts[v.part];
-                if(v.gate)v.env+=(1-v.env)*attack;
-                else {v.env*=release;if(v.env<.0001f){v.active=false;continue;}}
+                const auto &shape=envelope[v.part];
+                if(!v.gate){v.env*=shape.release;if(v.env<.0001f){v.active=false;continue;}}
+                else if(v.decaying||(shape.sustain<1&&v.env>=.98f)){
+                    v.decaying=true;v.env+=(shape.sustain-v.env)*shape.decay;
+                    // A plucked note that has died away frees its voice while the key is down.
+                    if(shape.sustain==0&&v.env<.0001f){v.active=false;continue;}
+                }else v.env+=(1-v.env)*shape.attack;
                 float inc=std::min(.20f,v.freq*bend[v.part]/sr);
                 v.phase=wrap(v.phase+inc);
                 float y=0;

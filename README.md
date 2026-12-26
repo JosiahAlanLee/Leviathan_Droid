@@ -13,6 +13,8 @@ using it live.
 - Four parts on MIDI channels 1 to 4, eight voices each.
 - Seven engines: folded phase, FM, inharmonic additive, phase feedback,
   OTIS-inspired ROM scan, Twin scan and a programmable graph.
+- An attack, decay, sustain and release envelope for each part, saved with the
+  performance. **Envelope** on a part's panel opens it.
 - Plays with the screen off, from a foreground playback service.
 - Performance banks, MIDI learn, patch evolution, audio memory with granular
   playback, and a small learned spectrum source. Each is described in its

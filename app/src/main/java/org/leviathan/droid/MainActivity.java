@@ -165,6 +165,8 @@ public final class MainActivity extends Activity {
             LinearLayout row2=new LinearLayout(this);card.addView(row2);
             compact(row2,"Memory",()->{if(synth!=null)memoryDialog(c);});
             compact(row2,"MIDI",()->{if(synth!=null)midiDialog(c);});
+            LinearLayout row3=new LinearLayout(this);card.addView(row3);
+            compact(row3,"Envelope",()->{if(synth!=null)envelopeDialog(c);});
             Button test=styledButton("Hold to audition");
             final boolean[] touchClick={false};
             test.setOnClickListener(v->{
@@ -485,6 +487,22 @@ public final class MainActivity extends Activity {
             .setView(scroll).setPositiveButton("Save",(d,w)->{if(synth!=null)synth.save();})
             .setNegativeButton("Close",null).show();
     }
+    private void envelopeDialog(int c){
+        if(synth==null)return;
+        int[] p=synth.part(c);
+        ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(24,16,24,16);scroll.addView(box);
+        TextView info=new TextView(this);
+        info.setText("Times are how long the sound takes to cover 90% of the move. Sustain at 0 lets a held note die away, for plucks and percussion. Decay is only heard when Sustain is below 127.");
+        box.addView(info);
+        String[] names={"Attack","Decay","Sustain","Release"};
+        for(int i=0;i<4;i++){
+            final int k=44+i;
+            programSlider(box,c,k,names[i],p[k],v->v+" ("+Program.envelope(k,v)+")");
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Part "+(c+1)+" envelope")
+            .setView(scroll).setPositiveButton("Save",(d,w)->{if(synth!=null)synth.save();})
+            .setNegativeButton("Close",null).show();
+    }
     private void memoryDialog(int c){
         if(synth==null)return;
         int[] p=synth.part(c);
@@ -532,11 +550,14 @@ public final class MainActivity extends Activity {
         }).show());box.addView(b);
     }
     private void programSlider(LinearLayout box,int c,int k,String label,int initial){
-        TextView t=new TextView(this);t.setText(label+" "+initial);box.addView(t);
+        programSlider(box,c,k,label,initial,String::valueOf);
+    }
+    private void programSlider(LinearLayout box,int c,int k,String label,int initial,java.util.function.IntFunction<String> show){
+        TextView t=new TextView(this);t.setText(label+" "+show.apply(initial));box.addView(t);
         SeekBar b=new SeekBar(this);b.setMax(127);b.setProgress(initial);
         b.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar bar,int value,boolean user){
-                t.setText(label+" "+value);if(user&&synth!=null)synth.edit(c,k,value);
+                t.setText(label+" "+show.apply(value));if(user&&synth!=null)synth.edit(c,k,value);
             }
             public void onStartTrackingTouch(SeekBar bar){}
             public void onStopTrackingTouch(SeekBar bar){}

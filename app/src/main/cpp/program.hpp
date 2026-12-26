@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstdint>
 namespace ld {
-constexpr int engineCount=7, parameterCount=44;
+constexpr int engineCount=7, parameterCount=48;
 constexpr float pi=3.14159265358979323846f, twopi=2*pi;
 inline float unit(float x){return std::clamp(x,0.f,1.f);}
 inline float frac(float x){return x-std::floor(x);}
@@ -13,9 +13,11 @@ inline float sn(float p){return std::sin(twopi*p);}
 struct Program {
     // Engine, macros A/B, sync, level, X/Y/Z/W bases, source/shaper/filter/table,
     // then four routes, each destination/start/end. Two routes per macro.
+    // The last four are the envelope: attack, decay, sustain, release.
     std::array<int,parameterCount> v{0,32,45,0,89,0,0,64,64,0,0,0,0,
         1,0,127,0,0,0,2,0,127,0,0,0,
-        0,0,64,0,0,64,48,0,0,64,4,127,2,0,4,64,0,4,96};
+        0,0,64,0,0,64,48,0,0,64,4,127,2,0,4,64,0,4,96,
+        32,64,127,64};
     static int maximum(int k){
         if(k==0)return engineCount-1;
         if(k==9)return 9;
@@ -42,6 +44,11 @@ struct Program {
         return p;
     }
 };
+// Envelope time constants. The defaults are exactly the 4 ms attack and 85 ms
+// release that every voice had before the envelope could be set.
+inline float attackTime(int v){return .004f*std::pow(2.f,(v-32)/12.f);}  // 0.6 ms to 1 s
+inline float decayTime(int v){return .085f*std::pow(2.f,(v-64)/14.f);}   // 3.6 ms to 1.9 s, also release
+inline float sustainLevel(int v){return v*v/(127.f*127.f);}
 using UserFrames=std::array<int16_t,16*128>;
 // Adapted from Leviathan otis.rs Fourier ROM design (BSD-3-Clause).
 // C++ reconstruction, not hardware or bit-identical Rust emulation.

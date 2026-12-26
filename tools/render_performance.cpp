@@ -7,7 +7,7 @@
 #include <vector>
 
 namespace {
-constexpr size_t MAX_PERFORMANCE_BYTES=186;
+constexpr size_t MAX_PERFORMANCE_BYTES=202;
 constexpr size_t MAX_MIDI_BYTES=16*1024*1024;
 
 void usage() {

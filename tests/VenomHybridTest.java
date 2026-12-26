@@ -16,13 +16,19 @@ public final class VenomHybridTest {
         int[][] parts=new int[4][];for(int i=0;i<4;i++)parts[i]=Program.DEFAULT.clone();
         int[][] routes={{1,0,127,0},{2,6,0,24},{3,7,127,0},{0,0,64,0}};
         byte[] h=PerformanceFile.encodeHybrid(parts,p,routes,15);
-        check(h.length==401&&(h[4]&255)==7);PerformanceFile.Hybrid snap=PerformanceFile.decodeHybrid(h);
+        check(h.length==417&&(h[4]&255)==9);PerformanceFile.Hybrid snap=PerformanceFile.decodeHybrid(h);
         check(Arrays.equals(snap.patch,p)&&Arrays.deepEquals(snap.routes,routes)&&snap.channel==15);
         check(Arrays.deepEquals(snap.parts,parts));
         check(PerformanceFile.decodeHybrid(PerformanceFile.encode(parts)).patch==null);
+        // A schema 7 file, saved before the envelope existed, opens with the default envelope.
+        byte[] old=new byte[401];System.arraycopy(h,0,old,0,6);old[4]=7;old[5]=44;
+        for(int i=0;i<4;i++)System.arraycopy(h,6+48*i,old,6+44*i,44);
+        System.arraycopy(h,198,old,182,215);crc(old);
+        snap=PerformanceFile.decodeHybrid(old);
+        check(Arrays.equals(snap.patch,p)&&Arrays.deepEquals(snap.routes,routes)&&Arrays.deepEquals(snap.parts,parts));
         byte[] bad=h.clone();bad[200]^=1;reject(bad);
-        bad=h.clone();bad[183]=16;crc(bad);reject(bad);
-        bad=h.clone();bad[182]|=8;crc(bad);reject(bad);
+        bad=h.clone();bad[199]=16;crc(bad);reject(bad);
+        bad=h.clone();bad[198]|=8;crc(bad);reject(bad);
         check(Arrays.equals(h,PerformanceFile.read(new ByteArrayInputStream(h))));
         p[34]=64;p[35]=23;p[33]=1;p[38]=12;p[43]=13;
         check(Modulation.base(p,7)==23);check(Modulation.base(p,8)==12&&Modulation.base(p,9)==13);
@@ -51,6 +57,6 @@ public final class VenomHybridTest {
         m.reset();p[38]=(byte)124;p[43]=(byte)255;
         check(m.compute(values,lfo,p,0,packet)==0);
         check(m.restore(p,0,packet)==0);
-        System.out.println("Venom protocol vector, lossless schema 7, modulation mapping and packet budget passed");
+        System.out.println("Venom protocol vector, lossless hybrid schema, modulation mapping and packet budget passed");
     }
 }

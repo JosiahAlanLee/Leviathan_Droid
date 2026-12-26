@@ -50,7 +50,7 @@ inline bool decodePerformance(const std::vector<uint8_t>& raw, Performance& out,
         return offlineError(error,"not an LDP1 performance");
     const int schema=raw[4], count=raw[5];
     const int expected=schema==1?25:schema==2?36:schema==3?37:
-                       schema==4?38:schema==5?43:schema==6?44:0;
+                       schema==4?38:schema==5?43:schema==6?44:schema==8?48:0;
     if(expected==0 || count!=expected)
         return offlineError(error,"unsupported LDP1 schema");
     if(raw.size()!=size_t(10+4*count))

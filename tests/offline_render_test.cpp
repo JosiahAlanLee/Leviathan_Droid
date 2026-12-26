@@ -36,7 +36,7 @@ uint32_t leAt(const std::vector<uint8_t>& in, size_t at) {
 }
 
 std::vector<uint8_t> performanceBytes(const ld::Performance& performance) {
-    std::vector<uint8_t> out={'L','D','P','1',6,44};
+    std::vector<uint8_t> out={'L','D','P','1',8,48};
     for(const auto& part:performance) for(const int value:part)
         out.push_back(uint8_t(value));
     le32(out,ld::performanceCrc(out.data(),out.size()));
