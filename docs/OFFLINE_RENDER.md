@@ -19,7 +19,7 @@ c++ -std=c++17 -O2 -Wall -Wextra -Werror tools/render_performance.cpp \
 The default rate is 48000 Hz and the default tail is two seconds after the last
 rendered channel or realtime event. Rates from 8000 through 192000 Hz and tails
 from 0 through 120 seconds are accepted. The complete render is limited to two
-minutes, input MIDI files to 16 MiB, and legacy performance files to 186 bytes.
+minutes, input MIDI files to 16 MiB, and legacy performance files to 202 bytes.
 The output path must differ from both input paths.
 
 Run the host tests with:
@@ -31,9 +31,10 @@ c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/offline_render_test.cpp \
 
 ## Supported input and timing
 
-- Legacy data-only LDP1 schemas 1 through 6 are checksum- and range-checked.
-  Missing append-only fields receive current defaults. Schema 7 hybrid Venom
-  sidecars are rejected rather than partially interpreted.
+- Data-only LDP1 schemas 1 through 6 and 8 are checksum- and range-checked.
+  Missing append-only fields receive current defaults. Schema 8 appends attack,
+  decay, sustain and release, whose defaults give the envelope older files were
+  made with. Schema 7 and 9 hybrid Venom sidecars are rejected rather than partially interpreted.
 - SMF format 0 and 1 use PPQN division, merged track ordering, tempo meta events,
   running status, channel messages, SysEx skipping, and realtime messages.
   SMPTE division and malformed or trailing data are rejected.
